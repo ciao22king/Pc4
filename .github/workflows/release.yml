@@ -1,0 +1,142 @@
+name: Release
+
+# Tag `v0.1.0` (or later) and the three packages are built on their own
+# platforms and attached to the GitHub release. Run by hand to build without
+# publishing: the artifacts stay in the workflow run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config file curl \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the AppImage
+        run: bash packaging/linux/appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows .exe
+    runs-on: windows-2022
+    env:
+      # Static C runtime: one file that runs on any Windows 10/11 machine,
+      # without the Visual C++ redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Name the binary
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/pc4.exe "dist/Pc4-$version-windows-x64.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS .dmg
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build the universal bundle and the disk image
+        run: bash packaging/macos/dmg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [appimage, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            _This release was assembled by an AI agent (OpenHands) on behalf of
+            the Pc4 maintainer._
+
+            ## Downloads
+
+            | Platform | File |
+            |---|---|
+            | Linux x86-64 | `Pc4-${{ github.ref_name }}-x86_64.AppImage` |
+            | Windows 10/11 x64 | `Pc4-${{ github.ref_name }}-windows-x64.exe` |
+            | macOS 11+ (Intel and Apple silicon) | `Pc4-${{ github.ref_name }}-macos-universal.dmg` |
+
+            **Linux.** `chmod +x Pc4-*.AppImage && ./Pc4-*.AppImage` — no install
+            step. Needs a Vulkan driver for the GPU backend and X11 or Wayland for
+            the window.
+
+            **Windows.** Run the `.exe` directly; it is a single file with the C
+            runtime linked in, so there is nothing to install. SmartScreen will
+            warn about an unsigned binary: More info, then Run anyway.
+
+            **macOS.** Open the `.dmg`, drag Pc4 to Applications. The bundle is
+            ad-hoc signed, not notarised, so the first launch needs a right-click
+            then Open (or `xattr -dr com.apple.quarantine /Applications/Pc4.app`).
+
+            ## What works in 0.1.0
+
+            Homebrew ELF and SELF, decrypted PKG extraction, the HLE kernel, the
+            interpreter, the library and loading-screen preload, and the desktop
+            library UI. The GPU side speaks Vulkan and falls back to a Null backend
+            where no driver is found, so on macOS the window runs and the guest
+            does not render. No Sony firmware, BIOS or game data is included or
+            required.
+
+            Verify the downloads against `SHA256SUMS.txt`.

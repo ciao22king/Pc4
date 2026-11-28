@@ -47,3 +47,6 @@ Thumbs.db
 
 # Agent workspace notes
 .openhands/
+
+# Release staging (AppImage, dmg, exe)
+/dist/

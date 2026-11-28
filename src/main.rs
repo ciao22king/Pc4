@@ -8,7 +8,7 @@
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
 mod cli;
@@ -20,6 +20,27 @@ use pc4_core::{
     Emulator, EmulatorConfig,
 };
 
+/// Window icon, decoded from the PNG that the packages also ship.
+fn window_icon() -> egui::IconData {
+    let bytes = include_bytes!("../assets/icon.png");
+    match image::load_from_memory(bytes) {
+        Ok(image) => {
+            let image = image.to_rgba8();
+            let (width, height) = image.dimensions();
+            egui::IconData {
+                rgba: image.into_raw(),
+                width,
+                height,
+            }
+        }
+        // The bytes are compiled in, so this cannot happen in a shipped build.
+        Err(error) => {
+            warn!("Icon could not be decoded: {error}");
+            egui::IconData::default()
+        }
+    }
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -30,6 +51,11 @@ fn main() -> Result<()> {
         .init();
 
     let args = cli::parse_args();
+
+    if args.version {
+        println!("Pc4 {} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH);
+        return Ok(());
+    }
 
     if let Some(package) = &args.extract {
         return extract_package(package, args.out_dir.clone(), args.pkg_key, args.pkg_iv);
@@ -91,7 +117,8 @@ fn main() -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("Pc4 — PS4 Emulator v", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([820.0, 540.0]),
+            .with_min_inner_size([820.0, 540.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
 

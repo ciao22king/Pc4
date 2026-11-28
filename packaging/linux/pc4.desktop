@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pc4
+GenericName=PlayStation 4 Emulator
+Comment=Run your own PS4 dumps with an open-source emulator
+Exec=pc4 %f
+Icon=pc4
+Terminal=false
+Categories=Emulator;Game;
+Keywords=ps4;playstation;emulator;
+StartupWMClass=pc4

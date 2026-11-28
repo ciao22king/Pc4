@@ -14,7 +14,21 @@ fn main() {
     // linked. Add `cargo:rustc-link-lib=vulkan` back together with the first
     // real backend call, and only when the loader is actually required.
     
+    #[cfg(windows)]
+    {
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon("assets/icon.ico");
+        resource.set("OriginalFilename", "pc4.exe");
+        resource.set("FileDescription", "Pc4 PlayStation 4 emulator");
+        resource.set("ProductName", "Pc4");
+        resource.set("LegalCopyright", "GPL-2.0");
+        resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
+        resource.set("FileVersion", env!("CARGO_PKG_VERSION"));
+        resource.compile().expect("cannot embed the Windows resources");
+    }
+
     // Rebuild when the C++ sources change
     println!("cargo:rerun-if-changed=cpp/");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/icon.ico");
 }

@@ -36,16 +36,15 @@ use input::InputSystem;
 use loader::GameLoader;
 
 /// Supported video backends
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum VideoBackend {
+    #[default]
     Vulkan,   // Preferito - migliori performance
     OpenGL,   // Fallback
     Null,     // Testing/headless
 }
 
-impl Default for VideoBackend {
-    fn default() -> Self { VideoBackend::Vulkan }
-}
+
 
 /// Main emulator configuration
 #[derive(Debug, Clone)]
@@ -102,6 +101,12 @@ pub struct Emulator {
 
     /// Hardware profile plus the resolved rendering plan.
     performance: PerformanceManager,
+
+    /// HLE function registry (libc, libkernel, libScePad).
+    hle: crate::hle::HleRegistry,
+
+    /// Guest memory access for HLE calls.
+    hle_context: crate::hle::HleContext,
 }
 
 impl Emulator {
@@ -150,7 +155,12 @@ impl Emulator {
         // Input (controller, keyboard)
         let input = Arc::new(InputSystem::new()?);
 
-        info!("Emulator initialised");
+        // HLE functions need guest memory to be useful: malloc, memset and
+        // scePadReadState all touch it.
+        let hle = crate::hle::HleRegistry::new();
+        let hle_context = crate::hle::HleContext::new(Arc::clone(&memory))?;
+
+        info!("Emulator initialised ({} HLE functions)", hle.len());
 
         Ok(Self {
             config,
@@ -162,12 +172,29 @@ impl Emulator {
             audio,
             input,
             performance,
+            hle,
+            hle_context,
         })
     }
 
     /// Hardware profile and rendering plan in use.
     pub fn performance(&self) -> &PerformanceManager {
         &self.performance
+    }
+
+    /// HLE registry and the guest-memory context its functions need.
+    pub fn hle(&self) -> (&crate::hle::HleRegistry, &crate::hle::HleContext) {
+        (&self.hle, &self.hle_context)
+    }
+
+    /// Calls an HLE function by name, as the imported-function stub would.
+    pub fn call_hle(&self, name: &str, args: &[u64]) -> Result<u64> {
+        self.hle.call(&self.hle_context, name, args)
+    }
+
+    /// Publishes controller state for `scePadReadState` to pick up.
+    pub fn set_pad(&self, state: crate::hle::PadState) {
+        self.hle_context.set_pad(state);
     }
 
     /// Applies new performance settings, resizing the render target to match.
@@ -226,6 +253,13 @@ impl Emulator {
 
                     // Process input
                     if self.input.poll_quit() {
+                        break;
+                    }
+
+                    // The guest called exit(): shut down in order.
+                    if let Some(code) = self.kernel.exit_code() {
+                        info!("Guest exited with code {}", code);
+                        *self.state.write() = EmulatorState::Stopped;
                         break;
                     }
 

@@ -17,6 +17,13 @@ use std::fs;
 use std::path::PathBuf;
 use tracing::{debug, warn};
 
+/// FreeBSD/Orbis open flags.
+const O_WRONLY: i32 = 0x1;
+const O_RDWR: i32 = 0x2;
+const O_APPEND: i32 = 0x8;
+const O_CREAT: i32 = 0x200;
+const O_TRUNC: i32 = 0x400;
+
 /// Virtual file descriptor
 pub struct VirtualFd {
     pub fd: i32,
@@ -50,6 +57,12 @@ pub struct FdTable {
     
     /// Mount points: PS4 path -> local path
     mounts: HashMap<String, PathBuf>,
+}
+
+impl Default for FdTable {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FdTable {
@@ -118,12 +131,16 @@ impl FdTable {
         let local_path = self.translate_path(path)
             .ok_or_else(|| anyhow::anyhow!("Path not found: {}", path))?;
         
-        // Open the real file
-        let write_mode = (flags & 0x1) != 0 || (flags & 0x2) != 0;
-        
+        // Orbis borrows the FreeBSD flag values.
+        let access = flags & 0x3;
+        let create = flags & O_CREAT != 0;
+
         let file = fs::OpenOptions::new()
-            .read(true)
-            .write(write_mode)
+            .read(access != O_WRONLY)
+            .write(access == O_WRONLY || access == O_RDWR)
+            .create(create)
+            .truncate(flags & O_TRUNC != 0)
+            .append(flags & O_APPEND != 0)
             .open(&local_path)
             .map_err(|e| anyhow::anyhow!("Failed to open {:?}: {}", local_path, e))?;
         
@@ -149,7 +166,7 @@ impl FdTable {
             "/dev/urandom"=> VirtualDevice::Random,
             _ => {
                 warn!("Unsupported device: {}", path);
-                return Err(anyhow::anyhow!("Device sconosciuto: {}", path));
+                return Err(anyhow::anyhow!("Unknown device: {}", path));
             }
         };
         
@@ -164,6 +181,11 @@ impl FdTable {
         });
         
         Ok(fd)
+    }
+
+    /// True when `fd` is a descriptor this table handed out.
+    pub fn is_open(&self, fd: i32) -> bool {
+        self.fds.contains_key(&fd)
     }
 
     /// Reads from a file descriptor
@@ -184,11 +206,8 @@ impl FdTable {
             FdKind::VirtualDevice(VirtualDevice::Null) => Ok(vec![]),
             FdKind::VirtualDevice(VirtualDevice::Zero) => Ok(vec![0u8; len]),
             FdKind::VirtualDevice(VirtualDevice::Random) => {
-                // Fill the buffer from getrandom
                 let mut buf = vec![0u8; len];
-                for b in &mut buf {
-                    *b = rand_byte();
-                }
+                fill_random(&mut buf);
                 Ok(buf)
             }
             FdKind::VirtualDevice(VirtualDevice::Stdin) => {
@@ -219,6 +238,13 @@ impl FdTable {
                 Ok(data.len())
             }
             FdKind::VirtualDevice(VirtualDevice::Null) => Ok(data.len()),
+            // `Write` is implemented for `&File` as well, which lets the guest
+            // write through a shared reference to the descriptor table.
+            FdKind::RealFile(file) => {
+                let mut handle = file;
+                handle.write_all(data)?;
+                Ok(data.len())
+            }
             _ => bail!("write is not supported on this descriptor"),
         }
     }
@@ -234,12 +260,32 @@ impl FdTable {
     }
 }
 
-/// Produces a pseudo-random byte without external dependencies
-fn rand_byte() -> u8 {
+/// Fills `buf` with pseudo-random bytes.
+///
+/// One xorshift stream instead of a clock read per byte: `/dev/random` is read
+/// on hot paths by audio and network libraries, and the previous version cost a
+/// syscall per byte.
+pub fn fill_random(buf: &mut [u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
-    let ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .subsec_nanos();
-    (ns & 0xFF) as u8
+
+    static STATE: AtomicU64 = AtomicU64::new(0);
+
+    let mut state = STATE.load(Ordering::Relaxed);
+    if state == 0 {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        state = seed | 1;
+    }
+
+    for slot in buf.iter_mut() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *slot = (state & 0xFF) as u8;
+    }
+
+    STATE.store(state, Ordering::Relaxed);
 }

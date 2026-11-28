@@ -131,41 +131,166 @@ impl MemorySystem {
         Ok(())
     }
 
-    /// Reads bytes from virtual memory
-    pub fn read_bytes(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
-        let regions = self.regions.read();
-        
-        for region in regions.values() {
-            if region.contains(addr) {
-                if !region.protection.read {
-                    bail!("Accesso in lettura negato a {:#x}", addr);
-                }
-                let offset = region.offset_of(addr);
-                let end = (offset + len).min(region.data.len());
-                return Ok(region.data[offset..end].to_vec());
+    /// Updates the protection of every mapped region overlapping the range.
+    ///
+    /// The PS4 (like FreeBSD) allows mprotect on a range that is only partially
+    /// mapped, so only the overlap is checked and updated.
+    pub fn protect(&self, addr: u64, len: u64, protection: MemoryProtection) -> Result<()> {
+        if len == 0 {
+            bail!("mprotect: empty range at {:#x}", addr);
+        }
+
+        let page_size = 4096u64;
+        let start = addr & !(page_size - 1);
+        let end = (addr + len + page_size - 1) & !(page_size - 1);
+        let mut regions = self.regions.write();
+        let mut touched = 0u64;
+
+        for region in regions.values_mut() {
+            let region_start = region.base;
+            let region_end = region.base + region.size;
+            if region_start < end && start < region_end {
+                region.protection = protection;
+                touched += region_end.min(end) - region_start.max(start);
             }
         }
-        
-        bail!("Address is not mapped: {:#x}", addr)
+
+        if touched == 0 {
+            bail!("mprotect: {:#x}..{:#x} is not mapped", start, end);
+        }
+
+        debug!(
+            "mprotect: {:#x} len {:#x} -> r={} w={} x={}",
+            start, len, protection.read, protection.write, protection.execute
+        );
+        Ok(())
     }
 
-    /// Writes bytes to virtual memory
-    pub fn write_bytes(&self, addr: u64, data: &[u8]) -> Result<()> {
+    /// Unmaps `len` bytes starting at `addr`, splitting regions if needed.
+    ///
+    /// Guest code is free to unmap part of a mapping, so removing only whole
+    /// regions would leak or, worse, free memory the guest still uses.
+    pub fn munmap_range(&self, addr: u64, len: u64) -> Result<()> {
+        if len == 0 {
+            bail!("munmap: empty range at {:#x}", addr);
+        }
+
+        let page_size = 4096u64;
+        let start = addr & !(page_size - 1);
+        let end = (addr + len + page_size - 1) & !(page_size - 1);
         let mut regions = self.regions.write();
-        
-        for region in regions.values_mut() {
-            if region.contains(addr) {
-                if !region.protection.write {
-                    bail!("Accesso in scrittura negato a {:#x}", addr);
-                }
-                let offset = region.offset_of(addr);
-                let end = (offset + data.len()).min(region.data.len());
-                region.data[offset..end].copy_from_slice(&data[..end - offset]);
-                return Ok(());
+
+        let overlapping: Vec<u64> = regions
+            .values()
+            .filter(|region| region.base < end && start < region.base + region.size)
+            .map(|region| region.base)
+            .collect();
+
+        if overlapping.is_empty() {
+            bail!("munmap: {:#x}..{:#x} is not mapped", start, end);
+        }
+
+        for base in overlapping {
+            let region = regions.remove(&base).expect("region listed above");
+            let region_end = region.base + region.size;
+            let cut_start = start.max(region.base);
+            let cut_end = end.min(region_end);
+
+            if region.base < cut_start {
+                let size = cut_start - region.base;
+                let mut head = MemoryRegion::new(region.base, size, region.protection, &region.name);
+                head.data.copy_from_slice(&region.data[..size as usize]);
+                regions.insert(head.base, head);
+            }
+
+            if cut_end < region_end {
+                let offset = (cut_end - region.base) as usize;
+                let size = region_end - cut_end;
+                let mut tail = MemoryRegion::new(
+                    cut_end,
+                    size,
+                    region.protection,
+                    &format!("{}+", region.name),
+                );
+                tail.data.copy_from_slice(&region.data[offset..]);
+                regions.insert(tail.base, tail);
             }
         }
-        
-        bail!("Address is not mapped for writing: {:#x}", addr)
+
+        debug!("munmap: {:#x} len {:#x}", start, len);
+        Ok(())
+    }
+
+    /// Protection of the region containing `addr`, if it is mapped.
+    pub fn protection_at(&self, addr: u64) -> Option<MemoryProtection> {
+        self.regions
+            .read()
+            .values()
+            .find(|region| region.contains(addr))
+            .map(|region| region.protection)
+    }
+
+    /// Reads bytes from virtual memory.
+    ///
+    /// A read may span several regions (the stack guard page check, for
+    /// instance), so the bytes are gathered region by region instead of being
+    /// silently truncated at the first boundary.
+    pub fn read_bytes(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
+        let mut out = vec![0u8; len];
+        self.read_bytes_into(addr, &mut out)?;
+        Ok(out)
+    }
+
+    /// Reads guest memory into an existing buffer.
+    pub fn read_bytes_into(&self, addr: u64, out: &mut [u8]) -> Result<()> {
+        let regions = self.regions.read();
+        let mut cursor = addr;
+        let mut done = 0usize;
+
+        while done < out.len() {
+            let region = regions
+                .values()
+                .find(|region| region.contains(cursor))
+                .ok_or_else(|| anyhow::anyhow!("Read from unmapped address {:#x}", cursor))?;
+
+            if !region.protection.read {
+                bail!("Read access denied at {:#x} (region {})", cursor, region.name);
+            }
+
+            let offset = region.offset_of(cursor);
+            let take = (region.size as usize - offset).min(out.len() - done);
+            out[done..done + take].copy_from_slice(&region.data[offset..offset + take]);
+            done += take;
+            cursor += take as u64;
+        }
+
+        Ok(())
+    }
+
+    /// Writes bytes to virtual memory, across region boundaries if needed.
+    pub fn write_bytes(&self, addr: u64, data: &[u8]) -> Result<()> {
+        let mut regions = self.regions.write();
+        let mut cursor = addr;
+        let mut done = 0usize;
+
+        while done < data.len() {
+            let region = regions
+                .values_mut()
+                .find(|region| region.contains(cursor))
+                .ok_or_else(|| anyhow::anyhow!("Write to unmapped address {:#x}", cursor))?;
+
+            if !region.protection.write {
+                bail!("Write access denied at {:#x} (region {})", cursor, region.name);
+            }
+
+            let offset = region.offset_of(cursor);
+            let take = (region.size as usize - offset).min(data.len() - done);
+            region.data[offset..offset + take].copy_from_slice(&data[done..done + take]);
+            done += take;
+            cursor += take as u64;
+        }
+
+        Ok(())
     }
 
     /// Reads a u32 from memory

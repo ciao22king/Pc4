@@ -88,11 +88,12 @@ impl Default for HardwareProfile {
 impl HardwareProfile {
     /// Reads what the host exposes about itself. Never panics, never blocks.
     pub fn detect() -> Self {
-        let mut profile = Self::default();
-
-        profile.cpu_logical = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1);
+        let mut profile = Self {
+            cpu_logical: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1),
+            ..Self::default()
+        };
 
         #[cfg(target_os = "linux")]
         linux::fill(&mut profile);
@@ -102,7 +103,7 @@ impl HardwareProfile {
 
         if profile.cpu_physical == 0 {
             // SMT is the common case; overestimating only affects defaults.
-            profile.cpu_physical = (profile.cpu_logical + 1) / 2;
+            profile.cpu_physical = profile.cpu_logical.div_ceil(2);
         }
 
         profile
@@ -420,10 +421,11 @@ MemFree:         1234567 kB
 
     #[test]
     fn tiers_follow_cores_and_memory() {
-        let mut profile = HardwareProfile::default();
-
-        profile.cpu_physical = 4;
-        profile.ram_mb = 16_384;
+        let mut profile = HardwareProfile {
+            cpu_physical: 4,
+            ram_mb: 16_384,
+            ..HardwareProfile::default()
+        };
         assert_eq!(profile.tier(), Tier::Entry);
 
         profile.cpu_physical = 8;
@@ -437,8 +439,10 @@ MemFree:         1234567 kB
 
     #[test]
     fn thread_recommendation_is_capped_at_eight() {
-        let mut profile = HardwareProfile::default();
-        profile.cpu_physical = 32;
+        let mut profile = HardwareProfile {
+            cpu_physical: 32,
+            ..HardwareProfile::default()
+        };
         assert_eq!(profile.recommended_threads(), 8);
 
         profile.cpu_physical = 0;

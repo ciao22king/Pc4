@@ -6,11 +6,23 @@
 //! bicubic, Lanczos-2) followed by an optional contrast-limited sharpening
 //! pass.
 //!
-//! These are CPU implementations. They run today, and they also pin down the
-//! behaviour the Vulkan path has to reproduce once it produces frames.
+//! The work is split between two languages on purpose:
+//!
+//! - Rust decides *what* to do: it picks the kernel, builds the tap table
+//!   (which sample contributes how much to every destination pixel) and splits
+//!   the frame across threads with rayon.
+//! - C++ runs the AVX2 hot loops (`cpp/perf/upscale_kernels.cpp`): the vertical
+//!   pass and the sharpening row kernel.
+//!
+//! The Rust versions of those two kernels stay in this file. They are the
+//! reference the C++ code is checked against, they run on machines without
+//! AVX2, and the tests force them to prove they agree.
 
 use anyhow::{bail, Result};
+use rayon::prelude::*;
 use std::f32::consts::PI;
+
+use super::native;
 
 /// An RGBA8 frame.
 #[derive(Clone, PartialEq)]
@@ -31,8 +43,9 @@ impl Frame {
 
     pub fn filled(width: u32, height: u32, rgba: [u8; 4]) -> Self {
         let mut frame = Self::new(width, height);
-        for pixel in frame.data.chunks_exact_mut(4) {
-            pixel.copy_from_slice(&rgba);
+        let (pixels, _) = frame.data.as_chunks_mut::<4>();
+        for pixel in pixels {
+            *pixel = rgba;
         }
         frame
     }
@@ -100,6 +113,109 @@ struct Tap {
     weight: f32,
 }
 
+/// Tap table flattened into arrays so both languages can walk it.
+///
+/// Rows with fewer taps than `max_taps` are padded with zero weight: the sum is
+/// unchanged and the C++ indexing stays branch-free.
+struct TapTable {
+    indices: Vec<u32>,
+    weights: Vec<f32>,
+    counts: Vec<u32>,
+    max_taps: usize,
+}
+
+impl TapTable {
+    fn build(source_len: u32, target_len: u32, filter: Filter) -> Self {
+        let rows = build_taps(source_len, target_len, filter);
+        let max_taps = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+
+        let mut indices = Vec::with_capacity(rows.len() * max_taps);
+        let mut weights = Vec::with_capacity(rows.len() * max_taps);
+        let mut counts = Vec::with_capacity(rows.len());
+
+        for row in &rows {
+            counts.push(row.len() as u32);
+            for slot in 0..max_taps {
+                match row.get(slot) {
+                    Some(tap) => {
+                        indices.push(tap.index);
+                        weights.push(tap.weight);
+                    }
+                    None => {
+                        indices.push(0);
+                        weights.push(0.0);
+                    }
+                }
+            }
+        }
+
+        Self {
+            indices,
+            weights,
+            counts,
+            max_taps,
+        }
+    }
+
+    fn row(&self, index: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let start = index * self.max_taps;
+        let count = self.counts[index] as usize;
+        (0..count).map(move |slot| {
+            (
+                self.indices[start + slot] as usize,
+                self.weights[start + slot],
+            )
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.counts.len()
+    }
+}
+
+/// Which implementation runs the hot loops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// Pure Rust, always available.
+    Rust,
+    /// AVX2 kernels from the C++ half of the tree.
+    Native,
+}
+
+impl Backend {
+    /// Native kernels when the CPU has AVX2, unless `PC4_UPSCALE` overrides it.
+    pub fn detect() -> Self {
+        match std::env::var("PC4_UPSCALE").as_deref() {
+            Ok("rust") | Ok("ref") => Backend::Rust,
+            Ok("native") | Ok("cpp") => {
+                if native::available() {
+                    Backend::Native
+                } else {
+                    Backend::Rust
+                }
+            }
+            _ if native::available() => Backend::Native,
+            _ => Backend::Rust,
+        }
+    }
+
+    /// Same choice as [`Self::detect`], resolved once.
+    ///
+    /// The UI asks every frame and parsing the environment each time would show
+    /// up in a frame profile.
+    pub fn current() -> Self {
+        static CURRENT: std::sync::OnceLock<Backend> = std::sync::OnceLock::new();
+        *CURRENT.get_or_init(Backend::detect)
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Backend::Rust => "Rust reference",
+            Backend::Native => native::backend_label(),
+        }
+    }
+}
+
 /// A resampler configured for one source and destination size.
 ///
 /// Weights are precomputed so that per-frame work is a pair of dot products.
@@ -108,13 +224,29 @@ pub struct Upscaler {
     sharpness: f32,
     source: (u32, u32),
     target: (u32, u32),
-    x_taps: Vec<Vec<Tap>>,
-    y_taps: Vec<Vec<Tap>>,
+    x_table: TapTable,
+    y_table: TapTable,
+    backend: Backend,
     scratch: Vec<f32>,
 }
 
 impl Upscaler {
-    pub fn new(filter: Filter, sharpness: f32, source: (u32, u32), target: (u32, u32)) -> Result<Self> {
+    pub fn new(
+        filter: Filter,
+        sharpness: f32,
+        source: (u32, u32),
+        target: (u32, u32),
+    ) -> Result<Self> {
+        Self::with_backend(filter, sharpness, source, target, Backend::detect())
+    }
+
+    pub fn with_backend(
+        filter: Filter,
+        sharpness: f32,
+        source: (u32, u32),
+        target: (u32, u32),
+        backend: Backend,
+    ) -> Result<Self> {
         if source.0 == 0 || source.1 == 0 {
             bail!("source frame is empty: {}x{}", source.0, source.1);
         }
@@ -127,8 +259,9 @@ impl Upscaler {
             sharpness: sharpness.clamp(0.0, 1.0),
             source,
             target,
-            x_taps: build_taps(source.0, target.0, filter),
-            y_taps: build_taps(source.1, target.1, filter),
+            x_table: TapTable::build(source.0, target.0, filter),
+            y_table: TapTable::build(source.1, target.1, filter),
+            backend,
             scratch: Vec::new(),
         })
     }
@@ -143,6 +276,10 @@ impl Upscaler {
 
     pub fn sharpness(&self) -> f32 {
         self.sharpness
+    }
+
+    pub fn backend(&self) -> Backend {
+        self.backend
     }
 
     /// Resamples `source` into `target`, then sharpens the result.
@@ -170,51 +307,114 @@ impl Upscaler {
         let src_h = source.height as usize;
         let dst_w = target.width as usize;
 
-        // Horizontal pass: source -> scratch, kept in f32 to avoid quantising
-        // twice when a vertical pass and a sharpen follow.
+        // Horizontal pass: source -> f32 scratch, kept in floating point so the
+        // frame is only quantised once, after the vertical pass.
+        self.scratch.clear();
         self.scratch.resize(dst_w * src_h * 4, 0.0);
-        for y in 0..src_h {
-            let row = y * src_w * 4;
-            for (x, taps) in self.x_taps.iter().enumerate() {
-                let mut acc = [0.0f32; 4];
-                for tap in taps {
-                    let offset = row + tap.index as usize * 4;
-                    for channel in 0..4 {
-                        acc[channel] += source.data[offset + channel] as f32 * tap.weight;
+
+        {
+            let x_table = &self.x_table;
+            let scratch = &mut self.scratch;
+            scratch
+                .par_chunks_mut(dst_w * 4)
+                .enumerate()
+                .for_each(|(y, out)| {
+                    let row = &source.data[y * src_w * 4..(y + 1) * src_w * 4];
+                    let (pixels, _) = out.as_chunks_mut::<4>();
+                    for (x, pixel) in pixels.iter_mut().enumerate() {
+                        let mut sum = [0.0f32; 4];
+                        for (index, weight) in x_table.row(x) {
+                            let offset = index * 4;
+                            for channel in 0..4 {
+                                sum[channel] += row[offset + channel] as f32 * weight;
+                            }
+                        }
+                        pixel.copy_from_slice(&sum);
                     }
-                }
-                let out = (y * dst_w + x) * 4;
-                self.scratch[out..out + 4].copy_from_slice(&acc);
-            }
+                });
         }
 
-        // Vertical pass: scratch -> target, rounded once.
-        for (y, taps) in self.y_taps.iter().enumerate() {
-            for x in 0..dst_w {
-                let mut acc = [0.0f32; 4];
-                for tap in taps {
-                    let offset = (tap.index as usize * dst_w + x) * 4;
-                    for channel in 0..4 {
-                        acc[channel] += self.scratch[offset + channel] * tap.weight;
-                    }
-                }
-                for channel in 0..4 {
-                    acc[channel] = acc[channel].clamp(0.0, 255.0);
-                }
-                target.set_pixel(x as u32, y as u32, [
-                    round_u8(acc[0]),
-                    round_u8(acc[1]),
-                    round_u8(acc[2]),
-                    round_u8(acc[3]),
-                ]);
-            }
-        }
+        self.resample_vertical(target);
 
         if self.sharpness > 0.0 {
-            sharpen(target, self.sharpness);
+            self.sharpen_frame(target);
         }
 
         Ok(())
+    }
+
+    fn resample_vertical(&self, target: &mut Frame) {
+        let dst_w = target.width as usize;
+        let dst_h = target.height as usize;
+        let stride = dst_w * 4;
+        debug_assert_eq!(self.y_table.len(), dst_h);
+
+        match self.backend {
+            Backend::Native => {
+                // One band per worker, so each thread hands the C++ kernel a
+                // disjoint slice and nothing has to be locked.
+                let workers = rayon::current_num_threads().max(1);
+                let rows_per_band = dst_h.div_ceil(workers).max(1);
+                let scratch = &self.scratch;
+                let table = &self.y_table;
+
+                target
+                    .data
+                    .par_chunks_mut(stride * rows_per_band)
+                    .enumerate()
+                    .for_each(|(band, chunk)| {
+                        let row_begin = band * rows_per_band;
+                        let row_end = row_begin + chunk.len() / stride;
+                        // SAFETY: the band is a disjoint mutable slice of the
+                        // target, the scratch outlives the call and the table
+                        // describes `dst_h` rows.
+                        unsafe {
+                            native::resample_v(
+                                scratch,
+                                dst_w as u32,
+                                &table.indices,
+                                &table.weights,
+                                &table.counts,
+                                table.max_taps as u32,
+                                row_begin as u32,
+                                row_end as u32,
+                                chunk,
+                            );
+                        }
+                    });
+            }
+            Backend::Rust => {
+                let scratch = &self.scratch;
+                let table = &self.y_table;
+                target
+                    .data
+                    .par_chunks_mut(stride)
+                    .enumerate()
+                    .for_each(|(y, out)| {
+                        let (pixels, _) = out.as_chunks_mut::<4>();
+                        for (x, pixel) in pixels.iter_mut().enumerate() {
+                            let mut acc = [0.0f32; 4];
+                            for (index, weight) in table.row(y) {
+                                let offset = (index * dst_w + x) * 4;
+                                for channel in 0..4 {
+                                    acc[channel] += scratch[offset + channel] * weight;
+                                }
+                            }
+                            for channel in 0..4 {
+                                acc[channel] = acc[channel].clamp(0.0, 255.0);
+                                pixel[channel] = round_u8(acc[channel]);
+                            }
+                        }
+                    });
+            }
+        }
+    }
+
+    fn sharpen_frame(&self, frame: &mut Frame) {
+        match self.backend {
+            Backend::Rust => sharpen(frame, self.sharpness),
+            Backend::Native => sharpen_native(frame, self.sharpness),
+        }
     }
 }
 
@@ -320,59 +520,100 @@ fn build_taps(source_len: u32, target_len: u32, filter: Filter) -> Vec<Vec<Tap>>
         .collect()
 }
 
-/// Unsharp mask limited to the local 5-tap range.
+/// Clamped unsharp mask, Rust reference implementation.
 ///
-/// Clamping to the range of the neighbourhood means the pass can restore edge
-/// contrast but cannot invent overshoot, so no halos appear.
-fn sharpen(frame: &mut Frame, amount: f32) {
+/// Every row reads only the untouched source rows, so rows never feed back into
+/// each other and the pass parallelises over scanlines.
+pub fn sharpen(frame: &mut Frame, amount: f32) {
+    let amount = amount.clamp(0.0, 1.0);
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    if amount <= 0.0 || width < 3 || height < 3 {
+        return;
+    }
+
+    let stride = width * 4;
+    let source = frame.data.clone();
+
+    frame
+        .data
+        .par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(y, out)| {
+            let prev = &source[y.saturating_sub(1) * stride..][..stride];
+            let cur = &source[y * stride..][..stride];
+            let next = if y + 1 < height {
+                &source[(y + 1) * stride..][..stride]
+            } else {
+                cur
+            };
+            sharpen_row_reference(prev, cur, next, out, width, amount);
+        });
+}
+
+fn sharpen_row_reference(
+    prev: &[u8],
+    cur: &[u8],
+    next: &[u8],
+    out: &mut [u8],
+    width: usize,
+    amount: f32,
+) {
+    for x in 0..width {
+        let left = x.saturating_sub(1);
+        let right = if x + 1 < width { x + 1 } else { x };
+        let centre = x * 4;
+
+        for channel in 0..4 {
+            let value = cur[centre + channel] as f32;
+            let l = cur[left * 4 + channel] as f32;
+            let r = cur[right * 4 + channel] as f32;
+            let u = prev[centre + channel] as f32;
+            let d = next[centre + channel] as f32;
+
+            let average = (l + r + u + d) * 0.25;
+            let low = value.min(l).min(r).min(u).min(d);
+            let high = value.max(l).max(r).max(u).max(d);
+            let sharpened = (value + amount * (value - average)).clamp(low, high);
+
+            out[centre + channel] = round_u8(sharpened);
+        }
+    }
+}
+
+/// Same pass, one C++ AVX2 call per scanline.
+pub fn sharpen_native(frame: &mut Frame, amount: f32) {
     let width = frame.width as usize;
     let height = frame.height as usize;
     if width < 3 || height < 3 {
         return;
     }
 
-    let row_len = width * 4;
-    let mut previous = vec![0u8; row_len];
-    let mut current = vec![0u8; row_len];
-    let mut next = vec![0u8; row_len];
+    let stride = width * 4;
+    let source = frame.data.clone();
 
-    previous.copy_from_slice(&frame.data[..row_len]);
-
-    for y in 0..height {
-        let row = y * row_len;
-        current.copy_from_slice(&frame.data[row..row + row_len]);
-        if y + 1 < height {
-            next.copy_from_slice(&frame.data[row + row_len..row + 2 * row_len]);
-        } else {
-            next.copy_from_slice(&current);
-        }
-
-        for x in 0..width {
-            let left = if x == 0 { 0 } else { (x - 1) * 4 };
-            let right = if x + 1 < width { (x + 1) * 4 } else { x * 4 };
-            let centre = x * 4;
-
-            for channel in 0..4 {
-                let c = current[centre + channel] as f32;
-                let l = current[left + channel] as f32;
-                let r = current[right + channel] as f32;
-                let u = previous[centre + channel] as f32;
-                let d = next[centre + channel] as f32;
-
-                let average = (l + r + u + d) * 0.25;
-                let low = c.min(l).min(r).min(u).min(d);
-                let high = c.max(l).max(r).max(u).max(d);
-                let sharpened = (c + amount * (c - average)).clamp(low, high);
-
-                current[centre + channel] = round_u8(sharpened);
+    frame
+        .data
+        .par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(y, out)| {
+            let prev_row = y.saturating_sub(1);
+            let next_row = if y + 1 < height { y + 1 } else { y };
+            let base = source.as_ptr();
+            // SAFETY: every row is `stride` bytes, the indices are clamped into
+            // the frame, and `out` is this row's own disjoint slice.
+            unsafe {
+                native::sharpen_row(
+                    base.add(prev_row * stride),
+                    base.add(y * stride),
+                    base.add(next_row * stride),
+                    out.as_mut_ptr(),
+                    width as u32,
+                    amount,
+                );
             }
-        }
-
-        frame.data[row..row + row_len].copy_from_slice(&current);
-        previous.copy_from_slice(&current);
-    }
+        });
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,4 +812,95 @@ mod tests {
             }
         }
     }
+    /// Random but reproducible frame, so the cross-language tests cover more
+    /// than gradients.
+    fn noise(width: u32, height: u32, seed: u64) -> Frame {
+        let mut state = seed | 1;
+        let mut frame = Frame::new(width, height);
+        for byte in frame.data.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = (state & 0xFF) as u8;
+        }
+        frame
+    }
+
+    fn reference(filter: Filter, sharpness: f32, source: (u32, u32), target: (u32, u32)) -> Upscaler {
+        Upscaler::with_backend(filter, sharpness, source, target, Backend::Rust).unwrap()
+    }
+
+    fn native(filter: Filter, sharpness: f32, source: (u32, u32), target: (u32, u32)) -> Upscaler {
+        Upscaler::with_backend(filter, sharpness, source, target, Backend::Native).unwrap()
+    }
+
+    #[test]
+    fn native_and_reference_agree_on_every_filter() {
+        if !native::available() {
+            eprintln!("skipping: no AVX2 on this CPU, the C++ kernels use the scalar path");
+            return;
+        }
+
+        let source = noise(37, 23, 0x9E37_79B9_7F4A_7C15);
+        for filter in Filter::ALL {
+            for sharpness in [0.0, 0.45, 1.0] {
+                let mut reference_frame = Frame::new(96, 61);
+                reference(filter, sharpness, (37, 23), (96, 61))
+                    .run(&source, &mut reference_frame)
+                    .unwrap();
+
+                let mut native_frame = Frame::new(96, 61);
+                native(filter, sharpness, (37, 23), (96, 61))
+                    .run(&source, &mut native_frame)
+                    .unwrap();
+
+                assert_eq!(
+                    reference_frame.data, native_frame.data,
+                    "C++ and Rust disagree for {:?} at sharpness {sharpness}",
+                    filter
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn native_sharpen_matches_the_reference_byte_for_byte() {
+        let mut reference_frame = noise(64, 48, 0xDEAD_BEEF_CAFE_1234);
+        reference_frame.data[0..4].copy_from_slice(&[10, 200, 30, 255]);
+
+        let mut native_frame = reference_frame.clone();
+        sharpen(&mut reference_frame, 0.7);
+        sharpen_native(&mut native_frame, 0.7);
+
+        assert_eq!(reference_frame.data, native_frame.data);
+    }
+
+    #[test]
+    fn native_handles_frames_smaller_than_one_vector() {
+        if !native::available() {
+            return;
+        }
+
+        // 5 pixels wide is below the 8-pixel AVX2 block, so this exercises the
+        // scalar tail on both passes.
+        let source = noise(5, 4, 0x5EED);
+        let mut reference_frame = Frame::new(7, 6);
+        let mut native_frame = Frame::new(7, 6);
+        reference(Filter::Lanczos2, 0.5, (5, 4), (7, 6))
+            .run(&source, &mut reference_frame)
+            .unwrap();
+        native(Filter::Lanczos2, 0.5, (5, 4), (7, 6))
+            .run(&source, &mut native_frame)
+            .unwrap();
+
+        assert_eq!(reference_frame.data, native_frame.data);
+    }
+
+    #[test]
+    fn backend_override_switches_implementation() {
+        std::env::set_var("PC4_UPSCALE", "rust");
+        assert_eq!(Backend::detect(), Backend::Rust);
+        std::env::remove_var("PC4_UPSCALE");
+    }
+
 }

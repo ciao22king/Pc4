@@ -913,9 +913,9 @@ impl GameLibrary {
             .collect();
 
         match app.sort_mode {
-            SortMode::Title => games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+            SortMode::Title => games.sort_by_key(|game| game.title.to_lowercase()),
             SortMode::TitleId => games.sort_by(|a, b| a.title_id.cmp(&b.title_id)),
-            SortMode::PlayTime => games.sort_by(|a, b| b.play_time_secs.cmp(&a.play_time_secs)),
+            SortMode::PlayTime => games.sort_by_key(|game| std::cmp::Reverse(game.play_time_secs)),
             SortMode::Recent => games.sort_by(|a, b| b.last_played.cmp(&a.last_played)),
         }
         games

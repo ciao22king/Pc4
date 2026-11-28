@@ -4,8 +4,6 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .std("c++20")
-        .flag_if_supported("-mavx2")
-        .flag_if_supported("-msse4.2")
         .file("cpp/vulkan_backend/vulkan_renderer.cpp")
         .file("cpp/vulkan_backend/vulkan_swapchain.cpp")
         .file("cpp/vulkan_backend/vulkan_pipeline.cpp")
@@ -16,6 +14,9 @@ fn main() {
         .file("cpp/shader_compiler/shader_cache.cpp")
         .file("cpp/audio_backend/audio_output.cpp")
         .file("cpp/audio_backend/snd_formats.cpp")
+        // Frame scaling: AVX2 kernels behind a runtime feature check, so the
+        // binary still runs on CPUs without AVX2 (they take the scalar path).
+        .file("cpp/perf/upscale_kernels.cpp")
         .compile("pc4_backend");
 
     // The C++ backend does not call the Vulkan API yet, so the loader is not

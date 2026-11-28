@@ -23,7 +23,7 @@ pub mod file_system;
 pub mod ipc;
 
 use process::Process;
-use thread::Thread;
+use thread::{Thread, ThreadState};
 
 /// PS4 syscall numbers (Orbis OS, derived from FreeBSD)
 /// Documented through reverse engineering
@@ -75,7 +75,7 @@ impl From<u64> for SyscallNumber {
 }
 
 /// Result of a syscall
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum SyscallResult {
     Success(u64),
     Error(i64),    // errno
@@ -103,6 +103,12 @@ pub struct Kernel {
     /// PID/TID counters
     next_pid: RwLock<u32>,
     next_tid: RwLock<u32>,
+
+    /// TID of the thread the emulator is currently executing.
+    current_tid: RwLock<u32>,
+
+    /// Exit code requested by the guest, if it has asked to terminate.
+    exit_code: RwLock<Option<i32>>,
 }
 
 impl Kernel {
@@ -120,6 +126,8 @@ impl Kernel {
             file_descriptors: RwLock::new(file_system::FdTable::new()),
             next_pid: RwLock::new(1),
             next_tid: RwLock::new(1),
+            current_tid: RwLock::new(1),
+            exit_code: RwLock::new(None),
         })
     }
 
@@ -141,6 +149,7 @@ impl Kernel {
             SyscallNumber::Munmap => self.sys_munmap(args[0], args[1]),
             SyscallNumber::Mprotect => self.sys_mprotect(args[0], args[1], args[2] as i32),
             SyscallNumber::ThrSelf => self.sys_thr_self(),
+            SyscallNumber::ThrExit => self.sys_thr_exit(args[0] as i32),
             SyscallNumber::Unknown => {
                 warn!("Syscall not implemented: {}", num);
                 SyscallResult::err(-38) // ENOSYS
@@ -152,11 +161,23 @@ impl Kernel {
         }
     }
 
-    // --- Implementazioni Syscall ---
+    // --- Syscall implementations ---
 
     fn sys_exit(&self, code: i32) -> SyscallResult {
-        info!("Process exited with code: {}", code);
-        std::process::exit(code);
+        // The guest exiting must not take the emulator down with it: record the
+        // code and let the main loop shut the process down in order.
+        info!("Guest process exited with code {}", code);
+        *self.exit_code.write() = Some(code);
+        SyscallResult::ok(0)
+    }
+
+    fn sys_thr_exit(&self, code: i32) -> SyscallResult {
+        let tid = *self.current_tid.read();
+        if let Some(thread) = self.threads.write().get_mut(&tid) {
+            thread.state = ThreadState::Dead;
+        }
+        debug!("Thread {} exited with code {}", tid, code);
+        SyscallResult::ok(0)
     }
 
     fn sys_read(&self, fd: i32, buf_addr: u64, len: usize) -> SyscallResult {
@@ -177,6 +198,12 @@ impl Kernel {
     }
 
     fn sys_write(&self, fd: i32, buf_addr: u64, len: usize) -> SyscallResult {
+        // Descriptor first: a bad fd is EBADF even when the buffer is bogus,
+        // which is the order guest runtimes expect.
+        if !self.file_descriptors.read().is_open(fd) {
+            return SyscallResult::err(-9);
+        }
+
         match self.memory.read_bytes(buf_addr, len) {
             Ok(data) => {
                 let fds = self.file_descriptors.read();
@@ -232,21 +259,50 @@ impl Kernel {
         }
     }
 
-    fn sys_munmap(&self, addr: u64, _len: u64) -> SyscallResult {
-        match self.memory.munmap(addr) {
+    fn sys_munmap(&self, addr: u64, len: u64) -> SyscallResult {
+        match self.memory.munmap_range(addr, len) {
             Ok(_) => SyscallResult::ok(0),
             Err(_) => SyscallResult::err(-22), // EINVAL
         }
     }
 
-    fn sys_mprotect(&self, _addr: u64, _len: u64, _prot: i32) -> SyscallResult {
-        // TODO: update the protections of the MemoryRegion
-        SyscallResult::ok(0)
+    fn sys_mprotect(&self, addr: u64, len: u64, prot: i32) -> SyscallResult {
+        use crate::memory::MemoryProtection;
+
+        let protection = MemoryProtection {
+            read: (prot & 0x1) != 0,
+            write: (prot & 0x2) != 0,
+            execute: (prot & 0x4) != 0,
+        };
+
+        match self.memory.protect(addr, len, protection) {
+            Ok(()) => SyscallResult::ok(0),
+            Err(_) => SyscallResult::err(-22), // EINVAL
+        }
     }
 
     fn sys_thr_self(&self) -> SyscallResult {
-        // Return the TID of the current thread
-        SyscallResult::ok(1) // Thread principale
+        SyscallResult::ok(*self.current_tid.read() as u64)
+    }
+
+    /// TID reported to the guest for the running thread.
+    pub fn current_tid(&self) -> u32 {
+        *self.current_tid.read()
+    }
+
+    /// Switches the TID reported by `thr_self`.
+    pub fn set_current_tid(&self, tid: u32) {
+        *self.current_tid.write() = tid;
+    }
+
+    /// Exit code the guest asked for, once it has called exit.
+    pub fn exit_code(&self) -> Option<i32> {
+        *self.exit_code.read()
+    }
+
+    /// Clears a pending exit, so the emulator can be started again.
+    pub fn clear_exit(&self) {
+        *self.exit_code.write() = None;
     }
 
     /// Reads a C string from virtual memory
@@ -266,5 +322,127 @@ impl Kernel {
         }
         
         Ok(String::from_utf8_lossy(&result).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::MemoryProtection;
+
+    fn kernel() -> (Arc<MemorySystem>, Kernel) {
+        let memory = Arc::new(MemorySystem::new(64 * 1024 * 1024).unwrap());
+        let cpu = Arc::new(RwLock::new(Cpu::new(2, false, Arc::clone(&memory)).unwrap()));
+        let kernel = Kernel::new(Arc::clone(&memory), cpu).unwrap();
+        (memory, kernel)
+    }
+
+    #[test]
+    fn guest_exit_is_recorded_and_the_host_survives() {
+        let (_memory, kernel) = kernel();
+
+        let result = kernel.handle_syscall(1, &[7, 0, 0, 0, 0, 0]);
+
+        assert!(matches!(result, SyscallResult::Success(0)));
+        assert_eq!(kernel.exit_code(), Some(7));
+
+        kernel.clear_exit();
+        assert_eq!(kernel.exit_code(), None);
+    }
+
+    #[test]
+    fn mprotect_updates_the_mapped_region() {
+        let (memory, kernel) = kernel();
+        let addr = memory
+            .mmap(0, 0x4000, MemoryProtection::READ_WRITE, "test")
+            .unwrap();
+
+        let result = kernel.handle_syscall(74, &[addr, 0x4000, 0x5, 0, 0, 0]);
+
+        assert!(matches!(result, SyscallResult::Success(0)));
+        let protection = memory.protection_at(addr).unwrap();
+        assert!(protection.read && protection.execute && !protection.write);
+    }
+
+    #[test]
+    fn mprotect_on_unmapped_memory_reports_einval() {
+        let (_memory, kernel) = kernel();
+
+        let result = kernel.handle_syscall(74, &[0xdead_0000, 0x1000, 3, 0, 0, 0]);
+
+        assert!(matches!(result, SyscallResult::Error(-22)));
+    }
+
+    #[test]
+    fn munmap_of_the_middle_page_keeps_the_rest() {
+        let (memory, kernel) = kernel();
+        let addr = memory
+            .mmap(0, 0x3000, MemoryProtection::READ_WRITE, "three_pages")
+            .unwrap();
+        memory.write_bytes(addr, b"head").unwrap();
+        memory.write_bytes(addr + 0x1000, b"middle").unwrap();
+        memory.write_bytes(addr + 0x2000, b"tail").unwrap();
+
+        let result = kernel.handle_syscall(73, &[addr + 0x1000, 0x1000, 0, 0, 0, 0]);
+
+        assert!(matches!(result, SyscallResult::Success(0)));
+        assert!(memory.read_bytes(addr, 4).is_ok(), "first page must survive");
+        assert!(memory.read_bytes(addr + 0x2000, 4).is_ok(), "last page must survive");
+        assert!(
+            memory.read_bytes(addr + 0x1000, 1).is_err(),
+            "the middle page must be gone"
+        );
+    }
+
+    #[test]
+    fn thr_self_reports_the_current_thread() {
+        let (_memory, kernel) = kernel();
+
+        assert_eq!(kernel.handle_syscall(432, &[0; 6]), SyscallResult::Success(1));
+
+        kernel.set_current_tid(9);
+        assert_eq!(kernel.current_tid(), 9);
+        assert!(matches!(
+            kernel.handle_syscall(432, &[0; 6]),
+            SyscallResult::Success(9)
+        ));
+    }
+
+    #[test]
+    fn read_and_write_guest_buffers_round_trip() {
+        let (memory, kernel) = kernel();
+        let addr = memory
+            .mmap(0, 0x2000, MemoryProtection::READ_WRITE, "buffers")
+            .unwrap();
+        memory.write_bytes(addr, b"/dev/null\0").unwrap();
+
+        let fd = kernel.handle_syscall(5, &[addr, 0x200, 0o666, 0, 0, 0]);
+        let SyscallResult::Success(fd) = fd else {
+            panic!("open failed: {fd:?}");
+        };
+
+        memory.write_bytes(addr + 0x100, b"hello").unwrap();
+        let written = kernel.handle_syscall(4, &[fd, addr + 0x100, 5, 0, 0, 0]);
+        assert!(matches!(written, SyscallResult::Success(5)));
+
+        let read = kernel.handle_syscall(3, &[fd, addr + 0x200, 8, 0, 0, 0]);
+        assert!(matches!(read, SyscallResult::Success(0)));
+    }
+
+    #[test]
+    fn syscall_errno_follows_freebsd_ordering() {
+        // EBADF for a descriptor that was never opened, EFAULT for a bad
+        // pointer: the sign matters, guest code compares against negative
+        // errno values.
+        let (_memory, kernel) = kernel();
+
+        assert!(matches!(
+            kernel.handle_syscall(4, &[42, 0x1000, 4, 0, 0, 0]),
+            SyscallResult::Error(-9)
+        ));
+        assert!(matches!(
+            kernel.handle_syscall(5, &[0xdead_beef, 0, 0, 0, 0, 0]),
+            SyscallResult::Error(-14)
+        ));
     }
 }

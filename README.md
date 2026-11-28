@@ -12,8 +12,8 @@ See [LEGAL.md](LEGAL.md) for the full compliance notes.
 |---|---|
 | CPU | AMD Jaguar x86-64 (8 cores), interpreter with an LLVM JIT backend behind a feature flag |
 | GPU | AMD GCN command processing translated to Vulkan, shaders recompiled from GCN to SPIR-V |
-| Kernel | Orbis OS HLE: syscalls reimplemented from public documentation |
-| Audio | HLE libSceAudio (48 kHz stereo) |
+| Kernel | Orbis OS HLE: syscalls reimplemented from public documentation, including `mmap`, `mprotect`, `munmap` and guest process exit |
+| Audio | HLE libSceAudio (48 kHz stereo), resampled into a device-rate ring |
 | Input | HLE libScePad for the DualShock 4, plus keyboard |
 | Loader | Homebrew ELF, decrypted SELF, decrypted PKG |
 | VFS | Virtual file system; PS4 paths map to directories you own |
@@ -167,6 +167,39 @@ Compatibility mode caps the scale at 75% and forces the cheapest filter, which
 is what you want on an older laptop. All of the above lives in `src/perf/` and is
 covered by unit tests (`cargo test`).
 
+### The C++ and Rust split
+
+Scaling 1286x724 to 1920x1080 every frame is a tight loop over pixels, so it is
+implemented twice and the fast one runs when the CPU supports it.
+
+- Rust builds the resampling tables, splits the frame into row bands, owns the
+  threading and does the horizontal pass.
+- C++ (`cpp/perf/upscale_kernels.cpp`) runs the vertical pass and the sharpen
+  with AVX2 intrinsics, one call per band.
+- `src/perf/native.rs` is the FFI layer. When the library is missing or the CPU
+  has no AVX2, the Rust reference kernels take over, so the build never depends
+  on a particular CPU.
+- `PC4_UPSCALE=rust` forces the reference path; `PC4_UPSCALE=native` refuses to
+  fall back, which is how the equivalence test is kept honest.
+
+Both paths are tested against each other byte for byte: `cargo test` renders the
+same frame with both implementations for every filter and both sharpen
+variants, and fails if a single byte differs.
+
+`cargo bench` measures the pair on the host. On a 4-thread container CPU
+(1286x724 to 1920x1080, 4 row bands):
+
+| Pass | Rust reference | C++ AVX2 | Speed-up |
+|---|---|---|---|
+| Bilinear | 37.6 ms | 8.1 ms | 4.6x |
+| Catmull-Rom | 42.7 ms | 11.5 ms | 3.7x |
+| Lanczos-2 | 42.5 ms | 11.1 ms | 3.8x |
+| Sharpen 1920x1080 | 25.5 ms | 2.4 ms | 10.4x |
+
+The numbers include the Rust side of the pipeline, so they describe the real
+frame cost rather than an isolated kernel. `pc4 --print-plan` reports which path
+this machine will use, and so does the Graphics tab.
+
 ### DLSS and FSR
 
 Neither is implemented, and the interface says so instead of pretending:
@@ -217,7 +250,8 @@ Pc4/
 │   │   ├── mod.rs                Glue: profile, settings, plan, statistics
 │   │   ├── hardware.rs           CPU, RAM and GPU detection
 │   │   ├── plan.rs               Render scale, filter choice, dynamic resolution
-│   │   └── upscale.rs            Resampling filters and sharpening
+│   │   ├── upscale.rs            Resampling filters and sharpening
+│   │   └── native.rs             FFI to the C++ kernels, Rust fallback
 │   ├── loader/mod.rs             ELF, SELF and PKG loader
 │   ├── audio/mod.rs              Audio output
 │   ├── input/mod.rs              Controller and keyboard input
@@ -234,7 +268,9 @@ Pc4/
 │       ├── log_panel.rs          Docked system log
 │       ├── status_bar.rs         Status bar
 │       └── about.rs              About dialog
+├── benches/upscale.rs            Criterion benchmark: backend and filter comparison
 ├── cpp/                          C++ backends
+│   ├── perf/                     AVX2 resampling and sharpen kernels
 │   ├── vulkan_backend/           Rendering, swapchain, pipelines, memory, GCN translation
 │   ├── shader_compiler/          GCN decoder, SPIR-V emitter, shader cache
 │   └── audio_backend/            Audio output and sample formats
@@ -254,15 +290,16 @@ Pc4/
 | CPU JIT (LLVM) | Not started | Feature flag and call sites exist |
 | Vulkan backend | In progress | Instance and device setup stubbed |
 | GCN to SPIR-V | In progress | SOP2, VOP2, SMEM and EXP are decoded; emission is partial |
-| Kernel HLE syscalls | In progress | Basic read, write and mmap |
+| Kernel HLE syscalls | In progress | read, write, mmap, munmap, mprotect, thr_self, thr_exit; guest exit stops the emulator instead of taking it down |
 | Virtual file system | In progress | Works for homebrew paths |
 | ELF loader | Working | PT_LOAD mapping |
 | SELF loader | Partial | Inner ELF location is heuristic |
 | PKG loader | Partial | Decrypted containers only |
 | Upscaling and render scale | Working | CPU resampling with tests; the Vulkan path feeds it once frames exist |
 | DLSS / FSR | Not implemented | Needs motion vectors; availability is detected and reported |
-| Audio HLE | Stub | cpal output not wired yet |
-| DualShock 4 input | Stub | Reports as disconnected |
+| Audio HLE | In progress | 48 kHz mixing, resampling and a drop-oldest ring with tests; the device callback is the next step |
+| libc HLE | Working | malloc over a guest heap, memset, memcpy, strlen, printf and sprintf touch real guest memory |
+| DualShock 4 input | In progress | scePadReadState copies the controller state into ScePadData; the GUI still has to publish it |
 | GUI | Working | Library, settings, log and status bar |
 
 ## Contributing

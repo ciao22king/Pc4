@@ -500,7 +500,7 @@ mod tests {
         let fake = dir.join("nvngx_dlss.dll");
         std::fs::write(&fake, b"stub").unwrap();
 
-        let status = probe_dlss(GpuVendor::Nvidia, &[fake.clone()]);
+        let status = probe_dlss(GpuVendor::Nvidia, std::slice::from_ref(&fake));
         assert_eq!(status.runtime, Some(fake.clone()));
         assert!(!status.usable, "Pc4 cannot feed DLSS, so it must never claim to");
         assert!(status.note.contains("motion vectors"));

@@ -174,7 +174,10 @@ enum GcnOpcodeType {
     Unknown,
 }
 
-/// Decodes the type and opcode of a GCN instruction
+/// Decodes the type and opcode of a GCN instruction.
+// The binary literals below are grouped in threes because the GCN encoding on
+// this path is split into 3-bit fields, not bytes.
+#[allow(clippy::unusual_byte_groupings)]
 fn decode_gcn_instruction(instr: u32) -> (GcnOpcodeType, u32) {
     // GCN uses variable-length encoding with the type in the high bits
     let top9 = instr >> 23;

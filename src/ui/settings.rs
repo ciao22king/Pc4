@@ -308,6 +308,26 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings, profile: &HardwareProfi
         .on_hover_text(&plan.dlss.note);
     });
 
+    row(ui, "Scaling kernels", None, |ui| {
+        let backend = perf::Backend::current();
+        let color = match backend {
+            perf::Backend::Native => Palette::TEXT_ACCENT,
+            perf::Backend::Rust => Palette::TEXT_SECONDARY,
+        };
+        ui.label(
+            egui::RichText::new(backend.label())
+                .size(FontSize::TINY)
+                .strong()
+                .color(color),
+        )
+        .on_hover_text(
+            "The vertical pass and the sharpen run in C++ with AVX2 intrinsics; \
+             Rust builds the tap tables and splits the frame across threads. \
+             Without AVX2 the Rust kernels take over. Set PC4_UPSCALE=rust to \
+             force the reference path.",
+        );
+    });
+
     row(ui, "Render scale", None, |ui| {
         let (width, height) = perf::scaled_size(perf::DEFAULT_OUTPUT, settings.render_scale);
         ui.label(
@@ -390,12 +410,15 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings, profile: &HardwareProfi
     toggle_row(ui, "Persist shader cache", None, &mut settings.use_shader_cache);
 
     row(ui, "Cache folder", None, |ui| {
+        let budget = (ui.available_width() / 7.0).floor() as usize;
+        let shown = elide_path(&settings.shader_cache_path, budget);
         ui.label(
-            egui::RichText::new(&settings.shader_cache_path)
+            egui::RichText::new(shown)
                 .monospace()
                 .size(FontSize::TINY + 0.5)
                 .color(Palette::TEXT_MUTED),
-        );
+        )
+        .on_hover_text(&settings.shader_cache_path);
         icons::icon_button(ui, Icon::Folder, false, "Browse");
     });
 }
@@ -444,6 +467,21 @@ fn plan_summary(ui: &mut Ui, profile: &HardwareProfile, plan: &PerformancePlan) 
             )
             .on_hover_text(&plan.dlss.note);
         });
+}
+
+/// Shortens a path from the front, so the last components stay readable.
+///
+/// The cache path is long and the row has a fixed width; showing the tail with
+/// a leading ellipsis keeps the interesting part visible and the row tidy.
+fn elide_path(path: &str, max_chars: usize) -> String {
+    let len = path.chars().count();
+    if len <= max_chars.max(4) {
+        return path.to_string();
+    }
+
+    let keep = max_chars.max(4) - 1;
+    let tail: String = path.chars().skip(len - keep).collect();
+    format!("…{tail}")
 }
 
 fn target_label(value: u32) -> &'static str {
@@ -813,3 +851,29 @@ pub enum GpuBackendSetting {
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::elide_path;
+
+    #[test]
+    fn a_path_that_fits_is_untouched() {
+        assert_eq!(elide_path("cache/shaders", 40), "cache/shaders");
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_tail_and_an_ellipsis() {
+        let long = "/home/someone/very/long/place/.config/pc4/cache/shader_cache";
+        let shown = elide_path(long, 20);
+
+        assert_eq!(shown.chars().count(), 20);
+        assert!(shown.starts_with('…'));
+        assert!(shown.ends_with("shader_cache"));
+    }
+
+    #[test]
+    fn a_tiny_budget_still_produces_something_readable() {
+        let shown = elide_path("/a/b/c", 4);
+        assert_eq!(shown, "…b/c");
+    }
+}

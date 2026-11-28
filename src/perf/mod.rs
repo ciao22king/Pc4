@@ -13,6 +13,7 @@
 //! reports their availability honestly and uses the spatial filters here.
 
 pub mod hardware;
+pub mod native;
 pub mod plan;
 pub mod upscale;
 
@@ -21,7 +22,7 @@ pub use plan::{
     frame_budget_ms, scaled_size, DlssStatus, DynamicResolution, PerformancePlan,
     PerformanceSettings,
 };
-pub use upscale::{Filter, Frame, Upscaler};
+pub use upscale::{Backend, Filter, Frame, Upscaler};
 
 /// Display size assumed when nothing more specific is known.
 pub const DEFAULT_OUTPUT: (u32, u32) = (1920, 1080);

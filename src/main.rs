@@ -120,6 +120,10 @@ fn print_plan(config: &EmulatorConfig) {
         if plan.settings.dynamic_resolution { "on" } else { "off" }
     );
     println!("  threads    {}", config.cpu_threads);
+    println!(
+        "  kernels    {}",
+        pc4_core::perf::Backend::detect().label()
+    );
     println!("  DLSS       {}", plan.dlss.short());
 
     for note in &plan.notes {

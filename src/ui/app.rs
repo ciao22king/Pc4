@@ -421,13 +421,13 @@ impl Pc4App {
             if p.is_dir() && recursive {
                 added += self.scan_folder(&p, true);
             } else if p.is_file() {
-                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-                    let ext_lower = ext.to_lowercase();
-                    if matches!(ext_lower.as_str(), "elf" | "self" | "bin" | "pkg") {
-                        if self.register_game_file(&p) {
-                            added += 1;
-                        }
-                    }
+                let extension = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+                let is_game = matches!(
+                    extension.to_lowercase().as_str(),
+                    "elf" | "self" | "bin" | "pkg"
+                );
+                if is_game && self.register_game_file(&p) {
+                    added += 1;
                 }
             }
         }

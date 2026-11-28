@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::path::PathBuf;
 
 use crate::memory::MemorySystem;
-use crate::EmulatorConfig;
 
 pub mod vulkan;
 pub mod shader;
@@ -108,7 +107,7 @@ impl Gpu {
 }
 
 /// Trait per backend GPU
-pub trait GpuBackend: Send {
+pub trait GpuBackend: Send + Sync {
     fn submit_command(&mut self, cmd: &[u32]) -> Result<()>;
     fn present(&mut self) -> Result<()>;
     fn get_name(&self) -> &str;

@@ -12,6 +12,7 @@ pub mod input;
 pub mod loader;
 pub mod hle;
 pub mod utils;
+pub mod ui;
 
 use anyhow::Result;
 use std::path::PathBuf;

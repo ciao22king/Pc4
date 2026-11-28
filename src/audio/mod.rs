@@ -28,7 +28,7 @@ impl AudioSystem {
     }
 
     /// Riproduci buffer audio
-    pub fn play(&self, samples: &[f32]) -> Result<()> {
+    pub fn play(&self, _samples: &[f32]) -> Result<()> {
         // TODO: invia samples a cpal output stream
         Ok(())
     }

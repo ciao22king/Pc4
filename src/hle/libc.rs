@@ -41,7 +41,7 @@ pub fn hle_printf(args: &[u64]) -> u64 {
     0
 }
 
-pub fn hle_sprintf(args: &[u64]) -> u64 {
+pub fn hle_sprintf(_args: &[u64]) -> u64 {
     debug!("sprintf(...)");
     0
 }

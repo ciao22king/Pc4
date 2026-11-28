@@ -136,7 +136,7 @@ PC4_SRC="${PC4_SRC:-$HOME/Pc4}"
 
 if [[ ! -d "$PC4_SRC/.git" ]]; then
     info "Clonazione Pc4 da GitHub..."
-    git clone https://github.com/$(git config user.name 2>/dev/null || echo "pc4-emu")/Pc4.git "$PC4_SRC" \
+    git clone https://github.com/ciao22king/Pc4.git "$PC4_SRC" \
         || die "Clonazione fallita. Imposta PC4_SRC se hai già i sorgenti."
 else
     info "Aggiornamento Pc4..."

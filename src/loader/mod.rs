@@ -14,7 +14,6 @@ use tracing::{info, debug, warn};
 use std::path::Path;
 use std::fs;
 use std::sync::Arc;
-use parking_lot::RwLock;
 
 use crate::memory::{MemorySystem, MemoryProtection};
 use crate::kernel::Kernel;

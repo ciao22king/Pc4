@@ -42,15 +42,14 @@ pub enum SyscallNumber {
     Munmap       = 73,
     Mprotect     = 74,
     
-    // Threading (PS4 usa pthread-like)
-    Thr_new      = 455,
-    Thr_exit     = 431,
-    Thr_self     = 432,
-    
+    // Threading (PS4 uses pthread-like primitives)
+    ThrNew       = 455,
+    ThrExit      = 431,
+    ThrSelf      = 432,
+
     // PS4-specific
     NpBind       = 532,   // Network Platform
-    SceKernelExit = 1,
-    
+
     Unknown      = u64::MAX,
 }
 
@@ -65,9 +64,9 @@ impl From<u64> for SyscallNumber {
             6   => Self::Close,
             73  => Self::Munmap,
             74  => Self::Mprotect,
-            431 => Self::Thr_exit,
-            432 => Self::Thr_self,
-            455 => Self::Thr_new,
+            431 => Self::ThrExit,
+            432 => Self::ThrSelf,
+            455 => Self::ThrNew,
             477 => Self::Mmap,
             532 => Self::NpBind,
             _   => Self::Unknown,
@@ -141,7 +140,7 @@ impl Kernel {
             ),
             SyscallNumber::Munmap => self.sys_munmap(args[0], args[1]),
             SyscallNumber::Mprotect => self.sys_mprotect(args[0], args[1], args[2] as i32),
-            SyscallNumber::Thr_self => self.sys_thr_self(),
+            SyscallNumber::ThrSelf => self.sys_thr_self(),
             SyscallNumber::Unknown => {
                 warn!("Syscall non implementata: {}", num);
                 SyscallResult::err(-38) // ENOSYS
@@ -216,8 +215,8 @@ impl Kernel {
     }
 
     fn sys_mmap(
-        &self, addr: u64, len: u64, prot: i32, 
-        flags: i32, _fd: i32, _offset: i64
+        &self, addr: u64, len: u64, prot: i32,
+        _flags: i32, _fd: i32, _offset: i64
     ) -> SyscallResult {
         use crate::memory::MemoryProtection;
         

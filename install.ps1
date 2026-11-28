@@ -150,7 +150,7 @@ Write-Info "Preparazione sorgenti in $srcDir..."
 
 if (-not (Test-Path "$srcDir\.git")) {
     New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
-    git clone https://github.com/pc4-emu/Pc4.git $srcDir
+    git clone https://github.com/ciao22king/Pc4.git $srcDir
 } else {
     Write-Info "Aggiornamento repo..."
     git -C $srcDir pull --rebase

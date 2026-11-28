@@ -1,6 +1,4 @@
-// Questo script compila il backend C++ e poi Rust
-use std::path::PathBuf;
-
+// Compiles the C++ backend and links it into Rust.
 fn main() {
     // Compila il backend C++ usando cc crate
     cc::Build::new()

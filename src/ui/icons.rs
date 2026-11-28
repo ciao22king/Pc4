@@ -1,0 +1,44 @@
+//! Clean monochrome geometric glyphs for Pc4 UI.
+//! Avoids platform-dependent color emojis so icons stay crisp and uniform.
+
+pub const PLAY:         &str = "▶";
+pub const PAUSE:        &str = "❚❚";
+pub const STOP:         &str = "■";
+pub const RESTART:      &str = "↻";
+pub const FOLDER_OPEN:  &str = "▤";
+pub const FOLDER:       &str = "▢";
+pub const SETTINGS:     &str = "⚙";
+pub const SETTINGS_ADV: &str = "⚒";
+pub const GAME:         &str = "◈";
+pub const DISC:         &str = "◉";
+pub const SEARCH:       &str = "⌕";
+pub const FILTER:       &str = "⊟";
+pub const GRID:         &str = "⊞";
+pub const LIST:         &str = "☰";
+pub const STAR:         &str = "★";
+pub const STAR_EMPTY:   &str = "☆";
+pub const INFO:         &str = "ⓘ";
+pub const WARNING:      &str = "▲";
+pub const ERROR:        &str = "✕";
+pub const SUCCESS:      &str = "✓";
+pub const CLOSE:        &str = "✕";
+pub const SCREENSHOT:   &str = "◫";
+pub const SAVE:         &str = "▾";
+pub const LOAD:         &str = "▴";
+pub const CPU:          &str = "▤";
+pub const GPU:          &str = "◆";
+pub const MEMORY:       &str = "▥";
+pub const FPS:          &str = "⚡";
+pub const CONTROLLER:   &str = "⟐";
+pub const AUDIO:        &str = "♪";
+pub const FULLSCREEN:   &str = "⛶";
+pub const ADD:          &str = "+";
+pub const REMOVE:       &str = "−";
+pub const REFRESH:      &str = "⟳";
+pub const GITHUB:       &str = "⌥";
+pub const LOG:          &str = "≡";
+pub const COMPAT_OK:    &str = "●";
+pub const PATCH:        &str = "❖";
+pub const CHEAT:        &str = "◇";
+pub const SHADER_CACHE: &str = "◧";
+pub const CLOCK:        &str = "◷";

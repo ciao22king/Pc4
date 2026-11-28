@@ -1,6 +1,5 @@
 //! GPU Command Processor - PM4 packet parsing
 
-use anyhow::Result;
 use tracing::debug;
 
 pub struct CommandProcessor {

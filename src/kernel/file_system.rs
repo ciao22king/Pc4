@@ -14,7 +14,7 @@
 use anyhow::{Result, bail};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tracing::{debug, warn};
 
 /// File descriptor virtuale

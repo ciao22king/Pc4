@@ -5,7 +5,7 @@
 //! con solo syscall patching necessario.
 
 use anyhow::Result;
-use tracing::{info, debug, trace};
+use tracing::{info, trace};
 use std::sync::Arc;
 use crate::memory::MemorySystem;
 

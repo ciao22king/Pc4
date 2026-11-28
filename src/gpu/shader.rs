@@ -180,9 +180,9 @@ fn decode_gcn_instruction(instr: u32) -> (GcnOpcodeType, u32) {
     let top9 = instr >> 23;
     
     match top9 {
-        0b10_0000_000..=0b10_0111_111 => (GcnOpcodeType::Vop2, (instr >> 25) & 0x3F),
-        0b10_1111_111                  => (GcnOpcodeType::Vop1, (instr >> 9) & 0xFF),
-        0b10_1111_110                  => (GcnOpcodeType::Vopc, (instr >> 17) & 0xFF),
+        0b00_0000_000..=0b01_1110_111 => (GcnOpcodeType::Vop2, (instr >> 25) & 0x3F),
+        0b01_1111_000..=0b01_1111_011 => (GcnOpcodeType::Vopc, (instr >> 17) & 0xFF),
+        0b01_1111_100..=0b01_1111_111 => (GcnOpcodeType::Vop1, (instr >> 9) & 0xFF),
         0b10_1100_000..=0b10_1101_111 => (GcnOpcodeType::Vop3, (instr >> 17) & 0x1FF),
         0b11_0000_000..=0b11_0000_001 => (GcnOpcodeType::Smem, (instr >> 18) & 0x1F),
         0b11_0001_000..=0b11_0001_001 => (GcnOpcodeType::Ds,   (instr >> 17) & 0xFF),

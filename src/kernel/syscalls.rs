@@ -1,4 +1,4 @@
-//! Kernel Syscalls additional stubs
+//! Kernel Syscalls additional modules
 
-pub mod net;
-pub mod time;
+pub mod net {}
+pub mod time {}

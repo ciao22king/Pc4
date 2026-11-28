@@ -11,7 +11,7 @@ See [LEGAL.md](LEGAL.md) for the full compliance notes.
 | Component | Implementation |
 |---|---|
 | CPU | AMD Jaguar x86-64 (8 cores), interpreter with an LLVM JIT backend behind a feature flag |
-| GPU | AMD GCN command processing translated to Vulkan, shaders recompiled from GCN to SPIR-V |
+| GPU | Real Vulkan device, render passes and pipelines; PM4 type 3 packets decoded and executed as `vkCmdDraw*` calls, frames rendered on the GPU and read back |
 | Kernel | Orbis OS HLE: syscalls reimplemented from public documentation, including `mmap`, `mprotect`, `munmap` and guest process exit |
 | Audio | HLE libSceAudio (48 kHz stereo), resampled into a device-rate ring |
 | Input | HLE libScePad for the DualShock 4, plus keyboard |
@@ -74,6 +74,19 @@ xattr -dr com.apple.quarantine /Applications/Pc4.app
 universal binary (`lipo` of the arm64 and x86_64 builds); the AppImage is built
 on Ubuntu 22.04 so it runs on anything with glibc 2.35 or newer.
 
+Vulkan comes from the platform:
+
+| Platform | Vulkan provider |
+|---|---|
+| Linux | the GPU driver (`mesa-vulkan-drivers`, `nvidia`), loaded from `libvulkan.so.1` |
+| Windows | the Vulkan loader (`vulkan-1.dll`) installed with the GPU driver |
+| macOS | MoltenVK 1.3.0, bundled inside `Pc4.app/Contents/Frameworks` and loaded directly |
+
+Each package is checked before it is published: `pc4 --gpu-info` prints the
+device, and `pc4 --gpu-selftest` uploads a frame, draws a triangle through a
+real pipeline and reads the pixels back. The Linux job runs both checks against
+the built AppImage itself.
+
 The same three commands the workflow runs also work by hand:
 
 ```sh
@@ -86,17 +99,24 @@ bash packaging/macos/dmg.sh         # dist/Pc4-<version>-macos-universal.dmg, on
 Requirements:
 
 ```bash
-# Rust 1.75 or newer
+# Rust 1.88 or newer
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # C++ toolchain (GCC 12+ or Clang 15+)
 sudo apt install build-essential clang cmake
 
-# Vulkan
-sudo apt install libvulkan-dev vulkan-tools
+# Vulkan: only the run-time loader, the build does not need headers
+sudo apt install libvulkan1 vulkan-tools mesa-vulkan-drivers
 
 # Optional: LLVM, only for the JIT backend
 sudo apt install llvm-17-dev
+```
+
+The GLSL in `shaders/` is compiled ahead of time and the `.spv` files are
+committed, so building needs no shader compiler. After editing a shader:
+
+```bash
+glslangValidator -V shaders/present.vert -o shaders/present.vert.spv
 ```
 
 Compile:
@@ -114,6 +134,8 @@ Run:
 ./target/release/pc4 --fullscreen game.elf
 RUST_LOG=debug ./target/debug/pc4 --no-jit game.elf
 ./target/release/pc4 --null-gpu game.elf
+./target/release/pc4 --gpu-info        # which Vulkan device would be used
+./target/release/pc4 --gpu-selftest    # draw and read back a frame on the GPU
 ```
 
 Command line options:
@@ -127,6 +149,8 @@ Command line options:
     --threads <N>    Number of CPU threads (default: physical cores, max 8)
     --render-scale <S> Render scale from 0.5 to 1.0 (default 1.0)
     --print-plan     Print detected hardware and the rendering plan, then exit
+    --gpu-info       Print the Vulkan device and exit
+    --gpu-selftest   Draw and read back a frame on the GPU, then exit
 -h, --help           Show help
 ```
 
@@ -324,8 +348,11 @@ Neither is implemented, and the interface says so instead of pretending:
   local 5-tap range) were written for this project and work today. A faithful
   EASU/RCAS port is future work, not something this release claims.
 
-The filters run on the CPU because the Vulkan path does not produce frames yet.
-`perf::Upscaler` documents the exact behaviour the GPU path has to reproduce.
+The higher-quality filters run on the CPU. The Vulkan presentation pipeline
+scales frames on the GPU with the nearest or linear sampler, which is what the
+plan asks for when rendering below native resolution; Catmull-Rom, Lanczos and
+the sharpening pass remain on the CPU. `perf::Upscaler` documents the exact
+behaviour both sides have to reproduce.
 
 ## Project layout
 
@@ -338,9 +365,14 @@ Pc4/
 │   ├── cpu/mod.rs                x86-64 interpreter and JIT front end
 │   ├── gpu/                      AMD GCN GPU
 │   │   ├── mod.rs                GPU orchestration
-│   │   ├── vulkan.rs             Vulkan backend
+│   │   ├── pm4.rs                PM4 packet decoder (type 3 headers, draws, registers)
+│   │   ├── vulkan/               Vulkan backend
+│   │   │   ├── mod.rs            Device, PM4 dispatch, GPU self-test
+│   │   │   ├── context.rs        Instance, physical device, queue, memory types
+│   │   │   ├── resources.rs      Buffers and images
+│   │   │   └── renderer.rs       Render passes, pipelines, upload, readback
 │   │   ├── shader.rs             GCN to SPIR-V compiler
-│   │   └── command_processor.rs  PM4 packet parser
+│   │   └── command_processor.rs  Command processor front end
 │   ├── memory/mod.rs             Virtual memory, 8 GB user space
 │   ├── kernel/                   Kernel HLE
 │   │   ├── mod.rs                Syscall dispatcher
@@ -383,6 +415,7 @@ Pc4/
 │       └── about.rs              About dialog
 ├── benches/upscale.rs            Criterion benchmark: backend and filter comparison
 ├── benches/crypto.rs             Criterion benchmark: AES-NI against the references
+├── shaders/                      GLSL for the Vulkan pipelines, with the compiled .spv
 ├── cpp/perf/                     AVX2 resampling and sharpen
 ├── cpp/crypto/                   AES-CBC with AES-NI
 ├── Cargo.toml                    Rust dependencies
@@ -394,9 +427,14 @@ Pc4/
 ```
 
 Be clear about where this stands: **0.1.0 does not draw a game yet.** The
-window, the library, the loaders, the kernel calls and the preload work; the
-Vulkan backend is still a stub, so the guest runs but nothing reaches the
-screen. The packages above are the same code, built for each platform.
+window, the library, the loaders, the kernel calls and the preload work. The
+Vulkan backend is real: it opens an instance and a device, builds render passes
+and pipelines, executes PM4 draws as `vkCmdDraw*` calls, presents frames on the
+GPU and copies them back. What it cannot do yet is take a PS4 draw from a disc:
+the GCN vertex-descriptor decoding and the shader translation are partial, so
+guest draws run through the backend's own pipeline and a game still shows
+nothing. The packages above are the same code, built for each platform, and CI
+draws and reads back a frame on each of them.
 
 ## Implementation status
 
@@ -404,15 +442,17 @@ screen. The packages above are the same code, built for each platform.
 |---|---|---|
 | CPU interpreter | In progress | Register file and loop in place; the x86-64 decoder is incomplete |
 | CPU JIT (LLVM) | Not started | Feature flag and call sites exist |
-| Vulkan backend | In progress | Instance and device setup stubbed |
-| GCN to SPIR-V | In progress | SOP2, VOP2, SMEM and EXP are decoded; emission is partial |
+| Vulkan backend | Working | Real instance/device/queue, render passes, GraphicsPipeline, GPU readback; `--gpu-selftest` draws and checks pixels |
+| PM4 command processor | In progress | Type 3 packets, INDEX_TYPE, NUM_INSTANCES, SET_*_REG shadowing, DRAW_INDEX_2 / DRAW_INDEX_AUTO as real draws |
+| Vulkan packaging | Working | AppImage and .exe use the driver loader; the .dmg bundles MoltenVK 1.3.0 |
+| GCN to SPIR-V | In progress | SOP2, VOP2, SMEM and EXP are decoded; emission is partial and no translated module drives a pipeline yet |
 | Kernel HLE syscalls | In progress | read, write, mmap, munmap, mprotect, thr_self, thr_exit; guest exit stops the emulator instead of taking it down |
 | Virtual file system | In progress | Works for homebrew paths |
 | ELF loader | Working | PT_LOAD mapping |
 | SELF loader | Working | Segment table first, validated scan as a fallback |
 | PKG loader | Working | Entry table, extraction, AES-CBC for entries you own the key of |
 | AES-CBC | Working | C++ AES-NI and portable tables plus a Rust reference, NIST vectors and cross-checks |
-| Upscaling and render scale | Working | CPU resampling with tests; the Vulkan path feeds it once frames exist |
+| Upscaling and render scale | Working | CPU resampling with tests; the Vulkan pipeline scales with the nearest/linear sampler |
 | DLSS / FSR | Not implemented | Needs motion vectors; availability is detected and reported |
 | Audio HLE | In progress | 48 kHz mixing, resampling and a drop-oldest ring with tests; the device callback is the next step |
 | libc HLE | Working | malloc over a guest heap, memset, memcpy, strlen, printf and sprintf touch real guest memory |

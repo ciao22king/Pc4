@@ -71,7 +71,7 @@ install_linux_apt() {
     sudo apt-get update -qq
     sudo apt-get install -y \
         build-essential cmake clang \
-        libvulkan-dev vulkan-tools \
+        libvulkan1 mesa-vulkan-drivers vulkan-tools \
         libasound2-dev \
         libsdl2-dev \
         pkg-config \
@@ -82,7 +82,7 @@ install_linux_apt() {
 install_linux_dnf() {
     sudo dnf install -y \
         gcc gcc-c++ cmake clang \
-        vulkan-devel vulkan-tools \
+        vulkan-loader vulkan-tools \
         alsa-lib-devel \
         SDL2-devel \
         pkg-config \
@@ -93,7 +93,7 @@ install_linux_dnf() {
 install_linux_pacman() {
     sudo pacman -Sy --noconfirm \
         base-devel cmake clang \
-        vulkan-devel \
+        vulkan-icd-loader vulkan-tools \
         alsa-lib \
         sdl2 \
         pkg-config \
@@ -115,7 +115,7 @@ case "$PKG_MGR" in
     dnf)    install_linux_dnf ;;
     pacman) install_linux_pacman ;;
     brew)   install_macos ;;
-    *)      warn "Unrecognised package manager. Install manually: cmake clang libvulkan-dev libasound2-dev" ;;
+    *)      warn "Unrecognised package manager. Install manually: cmake clang libvulkan1 libasound2-dev" ;;
 esac
 
 # ── 3. Vulkan check ────────────────────────────────────────

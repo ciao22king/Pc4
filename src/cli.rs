@@ -27,6 +27,10 @@ pub struct CliArgs {
     pub no_preload: bool,
     /// Preload cache cap in megabytes. Zero derives it from installed RAM.
     pub preload_budget: Option<u32>,
+    /// Print the Vulkan device and exit.
+    pub gpu_info: bool,
+    /// Draw and read back a frame on the GPU, then exit.
+    pub gpu_selftest: bool,
 }
 
 pub fn parse_args() -> CliArgs {
@@ -47,6 +51,8 @@ pub fn parse_args() -> CliArgs {
         version: false,
         no_preload: false,
         preload_budget: None,
+        gpu_info: false,
+        gpu_selftest: false,
     };
 
     while let Some(arg) = args.next() {
@@ -57,6 +63,8 @@ pub fn parse_args() -> CliArgs {
             "--opengl" => result.backend = VideoBackend::OpenGL,
             "--null-gpu" => result.backend = VideoBackend::Null,
             "--print-plan" => result.print_plan = true,
+            "--gpu-info" => result.gpu_info = true,
+            "--gpu-selftest" => result.gpu_selftest = true,
             "--extract" => {
                 if let Some(value) = args.next() {
                     result.extract = Some(PathBuf::from(value));
@@ -99,6 +107,8 @@ pub fn parse_args() -> CliArgs {
                      \x20 --threads <N>      Number of CPU threads\n\
                      \x20 --render-scale <S> Render scale from 0.5 to 1.0 (default 1.0)\n\
                      \x20 --print-plan       Print detected hardware and rendering plan\n\
+                     \x20 --gpu-info         Print the Vulkan device and exit\n\
+                     \x20 --gpu-selftest     Draw and read back a frame on the GPU, then exit\n\
                      \x20 --extract <PKG>    Unpack a package and exit\n\
                      \x20 --out <DIR>        Where --extract writes (default: <name>.extracted)\n\
                      \x20 --pkg-key <HEX>    Key for encrypted package entries\n\

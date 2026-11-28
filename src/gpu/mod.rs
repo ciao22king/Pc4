@@ -7,7 +7,7 @@
 //! 3. Display: GBM/DRM output
 
 use anyhow::Result;
-use tracing::{info, debug};
+use tracing::{info, debug, warn};
 use std::sync::Arc;
 use std::path::PathBuf;
 
@@ -17,6 +17,7 @@ use crate::perf::{Frame, PerformancePlan, Upscaler};
 pub mod vulkan;
 pub mod shader;
 pub mod command_processor;
+pub mod pm4;
 
 use crate::VideoBackend;
 
@@ -77,18 +78,32 @@ impl Gpu {
     ) -> Result<Self> {
         info!("GPU: initialising the {:?} backend", backend_type);
         
+        let (render, output) = plan_targets(&plan);
         let backend: Box<dyn GpuBackend> = match backend_type {
             VideoBackend::Vulkan => {
-                Box::new(vulkan::VulkanBackend::new(shader_cache)?)
+                match vulkan::VulkanBackend::new(
+                    shader_cache,
+                    render,
+                    output,
+                    plan.settings.filter != crate::perf::Filter::Nearest,
+                    Some(Arc::clone(&memory)),
+                ) {
+                    Ok(backend) => Box::new(backend),
+                    // A machine without a Vulkan driver still gets a running
+                    // emulator; the log says why nothing is drawn.
+                    Err(error) => {
+                        warn!("Vulkan is unavailable, falling back to the null GPU: {error:#}");
+                        Box::new(NullBackend)
+                    }
+                }
             }
             VideoBackend::OpenGL => {
-                // TODO: OpenGL backend
+                warn!("the OpenGL backend is not implemented; using the null GPU");
                 Box::new(NullBackend)
             }
             VideoBackend::Null => Box::new(NullBackend),
         };
         
-        info!("GPU backend ready");
 
         let mut gpu = Self {
             backend,
@@ -106,6 +121,7 @@ impl Gpu {
             upscaled_frames: 0,
         };
         gpu.configure_performance(plan)?;
+        info!("GPU backend ready: {}", gpu.device_summary());
 
         Ok(gpu)
     }
@@ -113,6 +129,13 @@ impl Gpu {
     /// Applies a rendering plan: sizes the staging buffer and builds the
     /// upscaler, or drops it when the plan renders at native resolution.
     pub fn configure_performance(&mut self, plan: PerformancePlan) -> Result<()> {
+        let (render, output) = plan_targets(&plan);
+        self.backend.configure(
+            render,
+            output,
+            plan.settings.filter != crate::perf::Filter::Nearest,
+        )?;
+
         self.upscaler = if plan.is_scaling() {
             Some(Upscaler::new(
                 plan.settings.filter,
@@ -200,12 +223,44 @@ impl Gpu {
 
     pub fn needs_present(&self) -> bool { self.needs_present }
     pub fn frame_count(&self) -> u64 { self.frame_count }
+
+    /// The last frame the GPU rendered, when the backend keeps one.
+    pub fn last_frame(&self) -> Option<&Frame> {
+        self.backend.last_frame()
+    }
+
+    /// Human readable description of the device the backend runs on.
+    pub fn device_summary(&self) -> String {
+        match self.backend.device_report() {
+            Some(report) => format!("{} ({})", report.device_name, report.api_version_string()),
+            None => self.backend.get_name().to_string(),
+        }
+    }
+}
+
+fn plan_targets(plan: &PerformancePlan) -> ((u32, u32), (u32, u32)) {
+    (plan.render, plan.output)
 }
 
 /// Trait implemented by GPU backends
 pub trait GpuBackend: Send + Sync {
     fn submit_command(&mut self, cmd: &[u32]) -> Result<()>;
     fn present(&mut self) -> Result<()>;
+
+    /// Applies a new rendering plan. Backends without targets ignore it.
+    fn configure(&mut self, _render: (u32, u32), _output: (u32, u32), _linear: bool) -> Result<()> {
+        Ok(())
+    }
+
+    /// The last frame the backend rendered, when it keeps one.
+    fn last_frame(&self) -> Option<&Frame> {
+        None
+    }
+
+    /// Device description, printed by `--gpu-info`.
+    fn device_report(&self) -> Option<&vulkan::DeviceReport> {
+        None
+    }
 
     /// Presents a finished frame. Backends that cannot upload frames yet fall
     /// back to [`GpuBackend::present`].

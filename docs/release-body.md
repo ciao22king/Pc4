@@ -10,11 +10,14 @@ maintainer._
 | macOS 11+ (Intel and Apple silicon) | `Pc4-__VERSION__-macos-universal.dmg` |
 
 **Linux.** `chmod +x Pc4-__VERSION__-x86_64.AppImage` then run it. Nothing to
-install and no root needed; it wants X11 or Wayland for the window.
+install and no root needed; it wants X11 or Wayland for the window, and the
+Vulkan loader (`libvulkan.so.1`) plus an ICD from the GPU driver. Mesa's
+software rasteriser works if you have no GPU.
 
 **Windows.** Run the `.exe` directly. It is one file with the C runtime linked
-in, so there is nothing to install. SmartScreen warns about an unsigned binary:
-More info, then Run anyway.
+in. Vulkan comes from `vulkan-1.dll`, which every current AMD, Intel and NVIDIA
+driver installs. SmartScreen warns about an unsigned binary: More info, then
+Run anyway.
 
 **macOS.** Open the image, drag Pc4 into Applications. The bundle is ad-hoc
 signed, not notarised, so the first launch needs a right-click then Open, or
@@ -23,8 +26,43 @@ signed, not notarised, so the first launch needs a right-click then Open, or
 xattr -dr com.apple.quarantine /Applications/Pc4.app
 ```
 
+Vulkan runs on Metal through MoltenVK 1.3.0, bundled at
+`Pc4.app/Contents/Frameworks/libMoltenVK.dylib`. Nothing has to be installed
+and no environment variable has to be set.
+
 The disk image holds a universal binary; the AppImage is built on Ubuntu 22.04
 and needs glibc 2.35 or newer. Check the downloads against `SHA256SUMS.txt`.
+
+## What changed in this build
+
+The Vulkan backend is no longer a stub. These assets were rebuilt from the new
+code, so all three packages contain it:
+
+- the emulator opens a real `VkInstance`, picks a physical device (discrete
+  first, software rasteriser last), creates a logical device and a graphics
+  queue, and persists the driver's pipeline cache next to the shader cache;
+- two render passes and two graphics pipelines are created from SPIR-V that
+  ships inside the binary (fullscreen presentation and guest geometry);
+- PM4 type 3 packets are decoded for real — header, opcode, payload length,
+  `INDEX_TYPE`, `NUM_INSTANCES`, the `SET_*_REG` spaces and
+  `DRAW_INDEX_2` / `DRAW_INDEX_AUTO` — and draws become `vkCmdDrawIndexed` /
+  `vkCmdDraw` calls with indices taken from the packet or from guest memory;
+- a frame is uploaded to a GPU texture, drawn by the presentation pipeline,
+  copied back to host memory, and that is what the caller gets;
+- a machine without a Vulkan loader or device no longer pretends: startup logs
+  the reason and falls back to the null GPU.
+
+Two new commands make the claim checkable:
+
+```sh
+pc4 --gpu-info        # instance version, device, driver, queue, memory heaps
+pc4 --gpu-selftest    # draws on the GPU, reads the pixels back, exits non-zero on a mismatch
+```
+
+The release workflow runs `--gpu-info` and `--gpu-selftest` on Linux (against
+the built AppImage, on llvmpipe), on Windows, and on the packaged macOS bundle
+with its own MoltenVK. `cargo test` also runs the GPU self-test whenever a
+driver is available.
 
 ## What this is
 
@@ -33,6 +71,11 @@ folder with the boot file), the HLE kernel, the interpreter, the loading-screen
 preload and the settings UI all work. Add a game, press Play, watch the preload
 run, read the log.
 
-The Vulkan backend is still a stub, so no game draws frames yet on any platform.
-This release is the shell the rest gets built on. No Sony firmware, BIOS or game
-data is included or required, ever.
+**0.1.0 still does not draw a PS4 game.** The GPU side now executes what the
+command processor sends, but two front-end pieces are incomplete: the GCN
+vertex-descriptor decoding, and the GCN to SPIR-V translation (the decoder
+covers SOP2, VOP2, SMEM and EXP; emission is partial and no translated module
+drives a pipeline yet). Guest draws therefore use the backend's own pipeline,
+and a real title still produces no image. This release is the shell the rest
+gets built on. No Sony firmware, BIOS or game data is included or required,
+ever.

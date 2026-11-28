@@ -1,1 +1,0 @@
-// Vulkan swapchain implementation

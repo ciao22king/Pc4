@@ -17,6 +17,17 @@ const CAP_AVX2: u32 = 1;
 extern "C" {
     fn pc4_perf_caps() -> u32;
     fn pc4_perf_backend() -> *const std::os::raw::c_char;
+    fn pc4_resample_h(
+        src: *const u8,
+        src_w: i32,
+        dst_w: i32,
+        indices: *const u32,
+        weights: *const f32,
+        max_taps: i32,
+        counts: *const u32,
+        out: *mut f32,
+    );
+
     fn pc4_resample_v(
         src: *const f32,
         dst_w: i32,
@@ -67,6 +78,39 @@ pub fn backend_label() -> &'static str {
             }
         })
         .as_str()
+}
+
+/// Horizontal resampling: one RGBA8 source row into one f32 scratch row.
+///
+/// `src` holds `src_w * 4` bytes, `out` holds `dst_w * 4` floats and the tables
+/// describe `dst_w` output columns.
+///
+/// # Safety
+///
+/// Both buffers must be valid for the sizes above, and `out` must not overlap
+/// `src` or any buffer handed to a concurrent call.
+// The argument list mirrors the C signature; see `resample_v`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn resample_h(
+    src: *const u8,
+    src_w: u32,
+    dst_w: u32,
+    indices: &[u32],
+    weights: &[f32],
+    max_taps: u32,
+    counts: &[u32],
+    out: *mut f32,
+) {
+    pc4_resample_h(
+        src,
+        src_w as i32,
+        dst_w as i32,
+        indices.as_ptr(),
+        weights.as_ptr(),
+        max_taps as i32,
+        counts.as_ptr(),
+        out,
+    );
 }
 
 /// Vertical resampling over the rows `row_begin..row_end`.

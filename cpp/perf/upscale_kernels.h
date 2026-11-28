@@ -24,6 +24,21 @@ uint32_t pc4_perf_caps(void);
 /// Name of the path that will actually run: "avx2" or "scalar".
 const char* pc4_perf_backend(void);
 
+/// Horizontal resampling pass: one RGBA8 source row -> one f32 scratch row.
+///
+/// `indices`/`weights` are column-major tap tables of `dst_w * max_taps`
+/// entries and `counts` holds the tap count of each output column. The result
+/// stays in floating point: the frame is quantised once, after the vertical
+/// pass, so the two halves of the scaling cannot drift apart.
+void pc4_resample_h(const uint8_t* src,
+                    int32_t src_w,
+                    int32_t dst_w,
+                    const uint32_t* indices,
+                    const float* weights,
+                    int32_t max_taps,
+                    const uint32_t* counts,
+                    float* out);
+
 /// Vertical resampling pass: f32 scratch -> RGBA8 rows.
 ///
 /// `indices`/`weights` are row-major tap tables of `dst_h * max_taps` entries;

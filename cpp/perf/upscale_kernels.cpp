@@ -49,6 +49,32 @@ inline uint8_t round_u8(float value) {
 
 // --- scalar reference paths -------------------------------------------------
 
+void resample_h_scalar(const uint8_t* src, int32_t src_w, int32_t dst_w,
+                       const uint32_t* indices, const float* weights,
+                       int32_t max_taps, const uint32_t* counts, float* out) {
+    (void)src_w;
+
+    for (int32_t x = 0; x < dst_w; ++x) {
+        const uint32_t taps = counts[x];
+        const uint32_t* idx = indices + static_cast<int64_t>(x) * max_taps;
+        const float* weight = weights + static_cast<int64_t>(x) * max_taps;
+        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        for (uint32_t k = 0; k < taps; ++k) {
+            const uint8_t* sample = src + static_cast<int64_t>(idx[k]) * 4;
+            const float w = weight[k];
+            for (int c = 0; c < 4; ++c) {
+                acc[c] += static_cast<float>(sample[c]) * w;
+            }
+        }
+
+        float* pixel = out + static_cast<int64_t>(x) * 4;
+        for (int c = 0; c < 4; ++c) {
+            pixel[c] = acc[c];
+        }
+    }
+}
+
 void resample_v_scalar(const float* src, int32_t dst_w,
                        const uint32_t* indices, const float* weights,
                        const uint32_t* counts, int32_t max_taps,
@@ -155,6 +181,33 @@ PC4_TARGET_AVX2 inline __m256i pack_rgba8(__m256 a, __m256 b, __m256 c, __m256 d
     __m256i lo = _mm256_permute4x64_epi64(_mm256_packus_epi32(ia, ib), 0xD8);
     __m256i hi = _mm256_permute4x64_epi64(_mm256_packus_epi32(ic, id), 0xD8);
     return _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), 0xD8);
+}
+
+PC4_TARGET_AVX2 void resample_h_avx2(const uint8_t* src, int32_t src_w,
+                                     int32_t dst_w, const uint32_t* indices,
+                                     const float* weights, int32_t max_taps,
+                                     const uint32_t* counts, float* out) {
+    (void)src_w;
+
+    for (int32_t x = 0; x < dst_w; ++x) {
+        const uint32_t taps = counts[x];
+        const uint32_t* idx = indices + static_cast<int64_t>(x) * max_taps;
+        const float* weight = weights + static_cast<int64_t>(x) * max_taps;
+        __m128 acc = _mm_setzero_ps();
+
+        for (uint32_t k = 0; k < taps; ++k) {
+            const uint8_t* sample = src + static_cast<int64_t>(idx[k]) * 4;
+            // Four channels at once: widen the RGBA bytes to f32, then a
+            // broadcast multiply and an add. No FMA, the reference has none.
+            int32_t packed;
+            memcpy(&packed, sample, sizeof(packed));
+            const __m128 rgba = _mm_cvtepi32_ps(
+                _mm_cvtepu8_epi32(_mm_cvtsi32_si128(packed)));
+            acc = _mm_add_ps(acc, _mm_mul_ps(rgba, _mm_set1_ps(weight[k])));
+        }
+
+        _mm_storeu_ps(out + static_cast<int64_t>(x) * 4, acc);
+    }
 }
 
 PC4_TARGET_AVX2 void resample_v_avx2(const float* src, int32_t dst_w,
@@ -290,6 +343,25 @@ uint32_t pc4_perf_caps(void) {
 
 const char* pc4_perf_backend(void) {
     return avx2_available() ? "avx2" : "scalar";
+}
+
+void pc4_resample_h(const uint8_t* src, int32_t src_w, int32_t dst_w,
+                    const uint32_t* indices, const float* weights,
+                    int32_t max_taps, const uint32_t* counts, float* out) {
+    if (src == nullptr || indices == nullptr || weights == nullptr ||
+        counts == nullptr || out == nullptr || src_w <= 0 || dst_w <= 0 ||
+        max_taps <= 0) {
+        return;
+    }
+
+#ifdef PC4_X86
+    if (avx2_available()) {
+        resample_h_avx2(src, src_w, dst_w, indices, weights, max_taps, counts, out);
+        return;
+    }
+#endif
+
+    resample_h_scalar(src, src_w, dst_w, indices, weights, max_taps, counts, out);
 }
 
 void pc4_resample_v(const float* src, int32_t dst_w,

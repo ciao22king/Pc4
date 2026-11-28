@@ -169,13 +169,16 @@ covered by unit tests (`cargo test`).
 
 ### The C++ and Rust split
 
-Scaling 1286x724 to 1920x1080 every frame is a tight loop over pixels, so it is
-implemented twice and the fast one runs when the CPU supports it.
+Be clear about the proportions: **the emulator is Rust, and C++ is deliberately
+limited to the pixel kernels**. Scaling 1286x724 to 1920x1080 every frame is a
+tight loop over pixels, so that loop is written twice and the fast copy runs
+when the CPU supports it. By line count C++ is under 1% of the project, and the
+language bar on GitHub reflects that.
 
 - Rust builds the resampling tables, splits the frame into row bands, owns the
-  threading and does the horizontal pass.
-- C++ (`cpp/perf/upscale_kernels.cpp`) runs the vertical pass and the sharpen
-  with AVX2 intrinsics, one call per band.
+  threading, and holds the loader, the CPU, the kernel, the HLE and the GUI.
+- C++ (`cpp/perf/upscale_kernels.*`) runs both resampling passes and the
+  sharpen with AVX2 intrinsics, one call per row.
 - `src/perf/native.rs` is the FFI layer. When the library is missing or the CPU
   has no AVX2, the Rust reference kernels take over, so the build never depends
   on a particular CPU.
@@ -187,17 +190,19 @@ same frame with both implementations for every filter and both sharpen
 variants, and fails if a single byte differs.
 
 `cargo bench` measures the pair on the host. On a 4-thread container CPU
-(1286x724 to 1920x1080, 4 row bands):
+(1286x724 to 1920x1080, both passes plus sharpening, 4 row bands):
 
-| Pass | Rust reference | C++ AVX2 | Speed-up |
+| Filter | Rust reference | C++ AVX2 | Speed-up |
 |---|---|---|---|
-| Bilinear | 37.6 ms | 8.1 ms | 4.6x |
-| Catmull-Rom | 42.7 ms | 11.5 ms | 3.7x |
-| Lanczos-2 | 42.5 ms | 11.1 ms | 3.8x |
-| Sharpen 1920x1080 | 25.5 ms | 2.4 ms | 10.4x |
+| Bilinear | 37.2 ms | 5.4 ms | 6.9x |
+| Catmull-Rom | 42.9 ms | 6.1 ms | 7.1x |
+| Lanczos-2 | 43.6 ms | 5.8 ms | 7.5x |
+| Sharpen 1920x1080 (alone) | 25.5 ms | 2.4 ms | 10.4x |
 
 The numbers include the Rust side of the pipeline, so they describe the real
-frame cost rather than an isolated kernel. `pc4 --print-plan` reports which path
+frame cost rather than an isolated kernel. The C++ half is built by `build.rs`
+through `cc`; `CMakeLists.txt` builds the same sources on their own for
+profiling. `pc4 --print-plan` reports which path
 this machine will use, and so does the Graphics tab.
 
 ### DLSS and FSR
@@ -269,13 +274,9 @@ Pc4/
 │       ├── status_bar.rs         Status bar
 │       └── about.rs              About dialog
 ├── benches/upscale.rs            Criterion benchmark: backend and filter comparison
-├── cpp/                          C++ backends
-│   ├── perf/                     AVX2 resampling and sharpen kernels
-│   ├── vulkan_backend/           Rendering, swapchain, pipelines, memory, GCN translation
-│   ├── shader_compiler/          GCN decoder, SPIR-V emitter, shader cache
-│   └── audio_backend/            Audio output and sample formats
+├── cpp/perf/                     The whole C++ half: AVX2 resampling and sharpen
 ├── Cargo.toml                    Rust dependencies
-├── CMakeLists.txt                C++ build
+├── CMakeLists.txt                Standalone build of the C++ kernels
 ├── build.rs                      Rust and C++ bridge
 ├── install.sh                    Installer for Linux and macOS
 ├── install.ps1                   Installer for Windows
@@ -301,6 +302,7 @@ Pc4/
 | libc HLE | Working | malloc over a guest heap, memset, memcpy, strlen, printf and sprintf touch real guest memory |
 | DualShock 4 input | In progress | scePadReadState copies the controller state into ScePadData; the GUI still has to publish it |
 | GUI | Working | Library, settings, log and status bar |
+| C++ kernels | Working | Both resampling passes and the sharpen, AVX2 with a scalar fallback; byte-identical to the Rust reference |
 
 ## Contributing
 

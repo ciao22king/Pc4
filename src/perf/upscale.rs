@@ -315,11 +315,33 @@ impl Upscaler {
         {
             let x_table = &self.x_table;
             let scratch = &mut self.scratch;
+            let backend = self.backend;
+
             scratch
                 .par_chunks_mut(dst_w * 4)
                 .enumerate()
                 .for_each(|(y, out)| {
                     let row = &source.data[y * src_w * 4..(y + 1) * src_w * 4];
+
+                    if backend == Backend::Native {
+                        // SAFETY: `row` is `src_w * 4` bytes of the source, `out`
+                        // is `dst_w * 4` floats and the table describes `dst_w`
+                        // columns. Each worker owns a different scratch row.
+                        unsafe {
+                            native::resample_h(
+                                row.as_ptr(),
+                                src_w as u32,
+                                dst_w as u32,
+                                &x_table.indices,
+                                &x_table.weights,
+                                x_table.max_taps as u32,
+                                &x_table.counts,
+                                out.as_mut_ptr(),
+                            );
+                        }
+                        return;
+                    }
+
                     let (pixels, _) = out.as_chunks_mut::<4>();
                     for (x, pixel) in pixels.iter_mut().enumerate() {
                         let mut sum = [0.0f32; 4];

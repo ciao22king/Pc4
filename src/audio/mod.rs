@@ -1,5 +1,5 @@
 //! Audio System - HLE Audio PS4
-//! Reimplementazione indipendente di libSceAudio
+//! Independent reimplementation of libSceAudio
 
 use anyhow::Result;
 use tracing::info;
@@ -14,7 +14,7 @@ impl AudioSystem {
     pub fn new() -> Result<Self> {
         info!("🔊 Audio: inizializzazione...");
         
-        // TODO: inizializzazione cpal per output audio
+        // TODO: initialise cpal for audio output
         // let host = cpal::default_host();
         // let device = host.default_output_device()?;
         
@@ -27,9 +27,9 @@ impl AudioSystem {
         })
     }
 
-    /// Riproduci buffer audio
+    /// Plays an audio buffer
     pub fn play(&self, _samples: &[f32]) -> Result<()> {
-        // TODO: invia samples a cpal output stream
+        // TODO: send samples to the cpal output stream
         Ok(())
     }
 

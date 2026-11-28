@@ -1,73 +1,70 @@
-# ⚖️ Pc4 - Legalità e Conformità
+# Pc4 - legality and compliance
 
-## Cosa è LEGALE in questo progetto
+## What this project does
 
-Pc4 è sviluppato seguendo le stesse linee guida degli emulatori legali esistenti come:
-- **shadPS4** (GitHub: shadps4-emu/shadPS4)
-- **RPCS3** per PS3
-- **Dolphin Emulator** per GameCube/Wii
+Pc4 follows the same approach as established lawful emulators such as shadPS4,
+RPCS3 and Dolphin: the hardware interfaces are reimplemented from public
+documentation and reverse engineering, and no code or data from the original
+console is redistributed.
 
-### ✅ INCLUSO (Legale)
+### Included, and lawful
 
-| Componente | Motivo |
+| Component | Reason |
 |---|---|
-| Emulazione CPU x86-64 (Zen 2 based) | Reverse engineering legale (Sega vs Accolade, 1992) |
-| HLE (High Level Emulation) delle syscall | Reimplementazione indipendente senza copiare codice Sony |
-| Shader compiler (GLSL/SPIR-V) | Traduzione da GCN bytecode a Vulkan/SPIR-V |
-| Formato PKG parser | Basato su specifiche pubbliche e reverse engineering |
-| Filesystem virtuale (VFS) | Implementazione propria, nessun codice Sony |
-| Audio HLE | Reimplementazione delle API audio |
-| Controller input | Standard HID/gamepad API |
+| x86-64 CPU emulation (AMD Jaguar) | Reverse engineering for interoperability (Sega v. Accolade, 1992) |
+| HLE of the system calls | Independent reimplementation; no Sony code is copied |
+| Shader compiler (GCN to SPIR-V) | Translation of bytecode into the Vulkan pipeline model |
+| PKG parser | Based on public specifications and reverse engineering |
+| Virtual file system | Written for this project; no Sony code |
+| Audio HLE | Reimplementation of the audio API surface |
+| Controller input | Standard HID and gamepad APIs |
 
----
+## What is never included
 
-## 🚫 NON INCLUSO (Illegale / Copyright Sony)
+> The following items are not part of this project and never will be.
 
-> **IMPORTANTE**: Le seguenti cose NON sono e NON saranno mai incluse in questo progetto
+### Copyrighted files
 
-### File Protetti da Copyright
-
-| File | Motivo dell'esclusione |
+| File | Reason for exclusion |
 |---|---|
-| `PS4UPDATE.PUP` | Firmware Sony, copyright Sony Computer Entertainment |
-| `PS4_BIOS.bin` | Non esiste un BIOS separato, ma qualsiasi file di sistema Sony è vietato |
-| File `.pkg` di giochi commerciali | Copyright dei publisher |
-| Certificati/chiavi di decriptazione | Proprietà Sony, distribuzione illegale |
-| `sce_*` librerie native | Librerie Sony proprietarie |
-| File di sistema da `system/` della PS4 reale | Firmware Sony, vietato ridistribuire |
+| `PS4UPDATE.PUP` | Sony firmware, copyright Sony Computer Entertainment |
+| `PS4_BIOS.bin` | No separate BIOS exists; any Sony system file is off limits |
+| `.pkg` files of retail games | Publisher copyright |
+| Decryption certificates and keys | Sony property; redistribution is illegal |
+| `sce_*` native libraries | Proprietary Sony libraries |
+| System files from a retail console `system/` partition | Sony firmware; redistribution is illegal |
 
-### Codice Vietato
+### Forbidden code
 
-- **Nessuna chiave crittografica** hardcodata per decriptare contenuti Sony
-- **Nessun dump del kernel** PS4
-- **Nessuna porzione di codice** del sistema operativo Orbis OS copiata
-- **Nessun certificato** per autenticare contenuti Sony
+- No cryptographic key is hardcoded to decrypt Sony content.
+- No PS4 kernel dump is included.
+- No portion of Orbis OS code is copied.
+- No certificate used to authenticate Sony content is included.
 
----
+## User requirements
 
-## 📋 Requisiti Legali per l'Utente
+Anyone using Pc4 must:
 
-L'utente che usa Pc4 deve:
-1. Possedere legalmente i giochi PS4 che intende emulare
-2. Creare dump dei propri dischi fisici con hardware proprio
-3. NON scaricare giochi piratati (file `.pkg` non autorizzati)
+1. legally own the PS4 games they intend to run;
+2. create dumps of their own discs with their own hardware;
+3. not download pirated games or unauthorised `.pkg` files.
 
----
+## Legal references
 
-## 📚 Riferimenti Legali
+- **Sega v. Accolade (1992)**: reverse engineering for interoperability is lawful
+  in the United States.
+- **Sony v. Connectix (2000)**: emulation itself is lawful.
+- **17 U.S.C. § 107**: fair use for reverse engineering.
+- **EU Directive 2009/24/EC**: decompilation for interoperability is lawful in the
+  European Union.
 
-- **Sega v. Accolade (1992)**: Il reverse engineering per interoperabilità è legale (USA)
-- **Sony v. Connectix (2000)**: L'emulazione in sé è legale
-- **17 U.S.C. § 107**: Fair use per reverse engineering
-- **EU Directive 2009/24/EC**: Decompilazione per interoperabilità è legale in EU
+## Cryptography notes
 
----
+Pc4 does not include and does not require:
 
-## 🔐 Note sulla Crittografia
+- metadek, IDPS or console-specific keys;
+- Kirk or Spock engine keys;
+- RIF or EXDATA license files.
 
-Pc4 NON include e NON richiede:
-- Metadek / IDps / Console-specific keys
-- Kirk / Spock engine keys
-- RIF/EXDATA license files
-
-Per i giochi in formato non-encrypted (homebrew o dump personali decriptati), Pc4 funziona direttamente.
+For unencrypted content, such as homebrew or decrypted personal dumps, Pc4 runs the
+files directly.

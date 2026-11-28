@@ -1,9 +1,9 @@
 //! GPU Emulation - AMD GCN (Graphics Core Next)
 //! 
-//! La PS4 usa una GPU AMD equivalente a Radeon HD 7850 (GCN 1.1).
-//! Strategie di emulazione:
-//! 1. Shader: GCN bytecode -> SPIR-V -> Vulkan
-//! 2. Command Buffer: PM4 packets -> chiamate Vulkan
+//! The PS4 uses an AMD GPU roughly equivalent to a Radeon HD 7850 (GCN 1.1).
+//! Emulation strategy:
+//! 1. Shaders: GCN bytecode -> SPIR-V -> Vulkan
+//! 2. Command buffers: PM4 packets -> Vulkan calls
 //! 3. Display: GBM/DRM output
 
 use anyhow::Result;
@@ -19,7 +19,7 @@ pub mod command_processor;
 
 use crate::VideoBackend;
 
-/// Formato pixel
+/// Pixel format
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PixelFormat {
     Rgba8Unorm,
@@ -40,18 +40,18 @@ pub struct RenderTarget {
     pub base_addr: u64,  // Indirizzo GPU memory
 }
 
-/// GPU principale
+/// Main GPU
 pub struct Gpu {
     backend: Box<dyn GpuBackend>,
     memory: Arc<MemorySystem>,
     
-    /// Render target corrente
+    /// Current render target
     current_rt: Option<RenderTarget>,
     
-    /// Frame corrente
+    /// Current frame
     frame_count: u64,
     
-    /// Flag: ha un frame da presentare
+    /// Set when the frame is ready to be presented
     needs_present: bool,
 }
 
@@ -85,7 +85,7 @@ impl Gpu {
         })
     }
 
-    /// Processa comando GPU (PM4 packet)
+    /// Processes a GPU command (PM4 packet)
     pub fn submit_command(&mut self, cmd_data: &[u32]) -> Result<()> {
         debug!("GPU cmd: {} dwords", cmd_data.len());
         self.backend.submit_command(cmd_data)?;
@@ -93,7 +93,7 @@ impl Gpu {
         Ok(())
     }
 
-    /// Presenta il frame corrente
+    /// Presents the current frame
     pub fn present(&mut self) -> Result<()> {
         self.backend.present()?;
         self.frame_count += 1;
@@ -106,14 +106,14 @@ impl Gpu {
     pub fn frame_count(&self) -> u64 { self.frame_count }
 }
 
-/// Trait per backend GPU
+/// Trait implemented by GPU backends
 pub trait GpuBackend: Send + Sync {
     fn submit_command(&mut self, cmd: &[u32]) -> Result<()>;
     fn present(&mut self) -> Result<()>;
     fn get_name(&self) -> &str;
 }
 
-/// Backend nullo (per testing)
+/// Null backend, used for testing
 pub struct NullBackend;
 
 impl GpuBackend for NullBackend {

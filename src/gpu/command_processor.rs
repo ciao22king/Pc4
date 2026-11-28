@@ -16,7 +16,7 @@ impl CommandProcessor {
     }
 
     pub fn submit(&mut self, data: &[u32]) {
-        // TODO: ring buffer DMA
+        // TODO: DMA the ring buffer
         debug!("CP submit: {} dwords", data.len());
     }
 }

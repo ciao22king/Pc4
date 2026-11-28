@@ -1,15 +1,15 @@
 //! Virtual File System (VFS)
 //! 
-//! Implementazione del filesystem virtuale PS4.
+//! Implementation of the PS4 virtual file system.
 //! 
-//! IMPORTANTE: NON usa file di sistema Sony.
-//! Mappa i path PS4 (es: /app0/) a directory locali dell'utente.
+//! IMPORTANT: it never uses Sony system files.
+//! PS4 paths (for example /app0/) map to directories owned by the user.
 //!
-//! Path PS4 -> Directory locale
-//! /app0/   -> <game_dir>/     (contenuto del gioco)
-//! /data/   -> <data_dir>/     (save data)  
-//! /temp0/  -> <temp_dir>/     (temp files)
-//! /dev/    -> virtuale        (device virtuali)
+//! PS4 path -> local directory
+//! /app0/   -> <game_dir>/     (game content)
+//! /data/   -> <data_dir>/     (save data)
+//! /temp0/  -> <temp_dir>/     (temporary files)
+//! /dev/    -> virtual         (emulated devices)
 
 use anyhow::{Result, bail};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 use tracing::{debug, warn};
 
-/// File descriptor virtuale
+/// Virtual file descriptor
 pub struct VirtualFd {
     pub fd: i32,
     pub path: String,
@@ -26,9 +26,9 @@ pub struct VirtualFd {
 }
 
 pub enum FdKind {
-    /// File reale su disco
+    /// Real file on disk
     RealFile(fs::File),
-    /// Device virtuale
+    /// Emulated device
     VirtualDevice(VirtualDevice),
     /// Pipe
     Pipe,
@@ -43,12 +43,12 @@ pub enum VirtualDevice {
     Random,
 }
 
-/// Tabella file descriptor
+/// File descriptor table
 pub struct FdTable {
     fds: HashMap<i32, VirtualFd>,
     next_fd: i32,
     
-    /// Mountpoint: path PS4 -> path locale
+    /// Mount points: PS4 path -> local path
     mounts: HashMap<String, PathBuf>,
 }
 
@@ -56,7 +56,7 @@ impl FdTable {
     pub fn new() -> Self {
         let mut fds = HashMap::new();
         
-        // fd 0, 1, 2: stdin/stdout/stderr
+        // fds 0, 1 and 2: stdin/stdout/stderr
         fds.insert(0, VirtualFd {
             fd: 0, path: "/dev/stdin".to_string(),
             kind: FdKind::VirtualDevice(VirtualDevice::Stdin),
@@ -80,15 +80,15 @@ impl FdTable {
         }
     }
 
-    /// Monta un path PS4 su directory locale
+    /// Mounts a PS4 path onto a local directory
     pub fn mount(&mut self, ps4_path: &str, local_path: PathBuf) {
         debug!("VFS mount: {} -> {:?}", ps4_path, local_path);
         self.mounts.insert(ps4_path.to_string(), local_path);
     }
 
-    /// Traduci path PS4 in path locale
+    /// Translates a PS4 path into a local path
     fn translate_path(&self, ps4_path: &str) -> Option<PathBuf> {
-        // Cerca il mountpoint più specifico
+        // Find the most specific mount point
         let mut best_mount = None;
         let mut best_len = 0;
         
@@ -105,20 +105,20 @@ impl FdTable {
         })
     }
 
-    /// Apri file
+    /// Opens a file
     pub fn open(&mut self, path: &str, flags: i32) -> Result<i32> {
         debug!("VFS open: {} flags={:#x}", path, flags);
         
-        // Gestisci device speciali
+        // Handle special devices
         if path.starts_with("/dev/") {
             return self.open_device(path);
         }
         
-        // Traduci path PS4
+        // Translate the PS4 path
         let local_path = self.translate_path(path)
             .ok_or_else(|| anyhow::anyhow!("Path non trovato: {}", path))?;
         
-        // Apri file reale
+        // Open the real file
         let write_mode = (flags & 0x1) != 0 || (flags & 0x2) != 0;
         
         let file = fs::OpenOptions::new()
@@ -140,7 +140,7 @@ impl FdTable {
         Ok(fd)
     }
 
-    /// Apri device virtuale
+    /// Opens an emulated device
     fn open_device(&mut self, path: &str) -> Result<i32> {
         let device = match path {
             "/dev/null"   => VirtualDevice::Null,
@@ -148,7 +148,7 @@ impl FdTable {
             "/dev/random" => VirtualDevice::Random,
             "/dev/urandom"=> VirtualDevice::Random,
             _ => {
-                warn!("Device non supportato: {}", path);
+                warn!("Unsupported device: {}", path);
                 return Err(anyhow::anyhow!("Device sconosciuto: {}", path));
             }
         };
@@ -166,7 +166,7 @@ impl FdTable {
         Ok(fd)
     }
 
-    /// Leggi da file descriptor
+    /// Reads from a file descriptor
     pub fn read(&self, fd: i32, len: usize) -> Result<Vec<u8>> {
         use std::io::Read;
         
@@ -184,7 +184,7 @@ impl FdTable {
             FdKind::VirtualDevice(VirtualDevice::Null) => Ok(vec![]),
             FdKind::VirtualDevice(VirtualDevice::Zero) => Ok(vec![0u8; len]),
             FdKind::VirtualDevice(VirtualDevice::Random) => {
-                // Genera bytes random usando getrandom
+                // Fill the buffer from getrandom
                 let mut buf = vec![0u8; len];
                 for b in &mut buf {
                     *b = rand_byte();
@@ -198,11 +198,11 @@ impl FdTable {
                 buf.truncate(n);
                 Ok(buf)
             }
-            _ => bail!("Read non supportata per questo fd"),
+            _ => bail!("read is not supported on this descriptor"),
         }
     }
 
-    /// Scrivi su file descriptor
+    /// Writes to a file descriptor
     pub fn write(&self, fd: i32, data: &[u8]) -> Result<usize> {
         use std::io::Write;
         
@@ -219,11 +219,11 @@ impl FdTable {
                 Ok(data.len())
             }
             FdKind::VirtualDevice(VirtualDevice::Null) => Ok(data.len()),
-            _ => bail!("Write non supportata per questo fd"),
+            _ => bail!("write is not supported on this descriptor"),
         }
     }
 
-    /// Chiudi file descriptor
+    /// Closes a file descriptor
     pub fn close(&mut self, fd: i32) -> Result<()> {
         if fd < 3 {
             return Ok(()); // Non chiudere stdin/stdout/stderr
@@ -234,7 +234,7 @@ impl FdTable {
     }
 }
 
-/// Genera un byte pseudo-casuale (senza dipendenze esterne)
+/// Produces a pseudo-random byte without external dependencies
 fn rand_byte() -> u8 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let ns = SystemTime::now()

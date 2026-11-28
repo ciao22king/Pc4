@@ -1,6 +1,6 @@
 // Compiles the C++ backend and links it into Rust.
 fn main() {
-    // Compila il backend C++ usando cc crate
+    // Build the C++ backend through the cc crate
     cc::Build::new()
         .cpp(true)
         .std("c++20")
@@ -21,7 +21,7 @@ fn main() {
     // Linking Vulkan
     println!("cargo:rustc-link-lib=vulkan");
     
-    // Rebuild se cambiano i file C++
+    // Rebuild when the C++ sources change
     println!("cargo:rerun-if-changed=cpp/");
     println!("cargo:rerun-if-changed=build.rs");
 }

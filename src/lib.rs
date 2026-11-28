@@ -1,7 +1,12 @@
 //! Pc4 Core Library
 //! 
-//! Libreria principale dell'emulatore PS4.
-//! Nessun codice Sony, implementazione HLE indipendente.
+//! Core library of the PS4 emulator.
+//! Contains no Sony code; HLE is implemented from scratch.
+
+// The emulation core is built subsystem by subsystem, so state is frequently
+// stored before the code that consumes it exists. Revisit once the CPU, GPU and
+// kernel loops are complete.
+#![allow(dead_code)]
 
 pub mod cpu;
 pub mod gpu;
@@ -28,7 +33,7 @@ use audio::AudioSystem;
 use input::InputSystem;
 use loader::GameLoader;
 
-/// Backend video supportati
+/// Supported video backends
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VideoBackend {
     Vulkan,   // Preferito - migliori performance
@@ -40,7 +45,7 @@ impl Default for VideoBackend {
     fn default() -> Self { VideoBackend::Vulkan }
 }
 
-/// Configurazione principale dell'emulatore
+/// Main emulator configuration
 #[derive(Debug, Clone)]
 pub struct EmulatorConfig {
     pub game_path: Option<PathBuf>,
@@ -64,7 +69,7 @@ impl Default for EmulatorConfig {
     }
 }
 
-/// Stato dell'emulatore
+/// Emulator state
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EmulatorState {
     Idle,
@@ -74,12 +79,12 @@ pub enum EmulatorState {
     Error,
 }
 
-/// Emulatore PS4 principale
+/// Main PS4 emulator
 pub struct Emulator {
     config: EmulatorConfig,
     state: Arc<RwLock<EmulatorState>>,
     
-    // Sottosistemi
+    // Subsystems
     cpu: Arc<RwLock<Cpu>>,
     gpu: Arc<RwLock<Gpu>>,
     memory: Arc<MemorySystem>,
@@ -89,18 +94,18 @@ pub struct Emulator {
 }
 
 impl Emulator {
-    /// Crea un nuovo emulatore
+    /// Creates a new emulator
     pub fn new(config: EmulatorConfig) -> Result<Self> {
         info!("🔧 Inizializzazione Pc4...");
         
-        // Alloca memoria virtuale PS4 (8 GB user space)
-        // PS4 ha 8GB GDDR5 condivisa CPU+GPU
+        // Allocate the PS4 user address space (8 GB)
+        // The PS4 shares 8 GB of GDDR5 between CPU and GPU
         let memory = Arc::new(MemorySystem::new(
             8 * 1024 * 1024 * 1024u64  // 8 GB
         )?);
 
         // CPU: AMD Jaguar x86-64 (8 core, 1.6 GHz)
-        // Emulata tramite interpreter o JIT LLVM
+        // Emulated by the interpreter or by the LLVM JIT
         let cpu = Arc::new(RwLock::new(Cpu::new(
             config.cpu_threads,
             config.enable_jit,
@@ -108,7 +113,7 @@ impl Emulator {
         )?));
 
         // GPU: AMD GCN (Radeon HD 7850 based)
-        // Shader tradotti da GCN bytecode a SPIR-V/Vulkan
+        // Shaders are translated from GCN bytecode to SPIR-V/Vulkan
         let gpu = Arc::new(RwLock::new(Gpu::new(
             config.video_backend,
             config.shader_cache_path.clone(),
@@ -116,7 +121,7 @@ impl Emulator {
         )?));
 
         // Kernel: Orbis OS syscall HLE
-        // IMPORTANTE: Implementazione indipendente, NON copia di Orbis OS
+        // IMPORTANT: independent implementation, not a copy of Orbis OS
         let kernel = Arc::new(Kernel::new(
             Arc::clone(&memory),
             Arc::clone(&cpu),
@@ -128,7 +133,7 @@ impl Emulator {
         // Input (controller, keyboard)
         let input = Arc::new(InputSystem::new()?);
 
-        info!("✅ Emulatore inizializzato con successo");
+        info!("Emulator initialised");
 
         Ok(Self {
             config,
@@ -142,7 +147,7 @@ impl Emulator {
         })
     }
 
-    /// Avvia l'emulatore
+    /// Starts the emulator
     pub fn run(&mut self) -> Result<()> {
         if let Some(ref path) = self.config.game_path.clone() {
             self.load_game(path.clone())?;
@@ -152,9 +157,9 @@ impl Emulator {
         self.main_loop()
     }
 
-    /// Carica un gioco (ELF homebrew o PKG decriptato)
+    /// Loads a game (homebrew ELF or decrypted PKG)
     pub fn load_game(&mut self, path: PathBuf) -> Result<()> {
-        info!("📀 Caricamento: {:?}", path);
+        info!("Loading: {:?}", path);
         
         let loader = GameLoader::new(
             Arc::clone(&self.memory),
@@ -164,11 +169,11 @@ impl Emulator {
         let entry_point = loader.load(&path)?;
         self.cpu.write().set_entry_point(entry_point);
         
-        info!("✅ Gioco caricato. Entry point: {:#x}", entry_point);
+        info!("Game loaded. Entry point: {:#x}", entry_point);
         Ok(())
     }
 
-    /// Loop principale dell'emulatore
+    /// Main emulator loop
     fn main_loop(&mut self) -> Result<()> {
         info!("▶️  Avvio loop principale...");
         
@@ -176,15 +181,15 @@ impl Emulator {
             let state = *self.state.read();
             match state {
                 EmulatorState::Running => {
-                    // Esegui cicli CPU
+                    // Run CPU cycles
                     self.cpu.write().step(1000)?;
                     
-                    // Aggiorna GPU (rendering)
+                    // Update the GPU (rendering)
                     if self.gpu.read().needs_present() {
                         self.gpu.write().present()?;
                     }
                     
-                    // Processa input
+                    // Process input
                     if self.input.poll_quit() {
                         break;
                     }
@@ -199,7 +204,7 @@ impl Emulator {
             }
         }
         
-        info!("⏹️  Emulatore fermato");
+        info!("Emulator stopped");
         Ok(())
     }
 

@@ -1,11 +1,11 @@
-//! Utilities comuni
+//! Shared utilities
 
 pub mod log;
 pub mod math;
 
 use std::time::{Instant, Duration};
 
-/// Timer per performance profiling
+/// Timer used for performance profiling
 pub struct Timer {
     start: Instant,
     name: String,
@@ -31,7 +31,7 @@ impl Drop for Timer {
     }
 }
 
-/// Allineamento di un valore alla potenza di 2
+/// Rounds a value up to the next power of two
 pub fn align_up(val: u64, align: u64) -> u64 {
     (val + align - 1) & !(align - 1)
 }
@@ -40,7 +40,7 @@ pub fn align_down(val: u64, align: u64) -> u64 {
     val & !(align - 1)
 }
 
-/// Leggi u16/u32/u64 da slice in little-endian
+/// Reads u16/u32/u64 from a little-endian slice
 pub fn read_u16_le(data: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes(data[offset..offset+2].try_into().unwrap_or([0;2]))
 }

@@ -1,5 +1,5 @@
-//! HLE libkernel - Funzioni kernel PS4 (HLE)
-//! Reimplementazione indipendente
+//! HLE libkernel - PS4 kernel functions
+//! Independent reimplementation
 
 use tracing::debug;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,7 +31,7 @@ pub fn hle_sleep(args: &[u64]) -> u64 {
 
 pub fn hle_create_thread(args: &[u64]) -> u64 {
     debug!("sceKernelCreateThread(handle={:#x})", args.get(0).copied().unwrap_or(0));
-    // TODO: crea thread virtuale
+    // TODO: create a virtual thread
     1 // thread handle
 }
 
@@ -48,7 +48,7 @@ pub fn hle_delete_thread(args: &[u64]) -> u64 {
 pub fn hle_alloc_main_memory(args: &[u64]) -> u64 {
     let size = args.get(0).copied().unwrap_or(0);
     debug!("sceKernelAllocateMainDirectMemory({})", size);
-    // PS4 ha 4.5 GB per le applicazioni
+    // Applications can use 4.5 GB on the PS4
     0x0001_0000_0000 // base address placeholder
 }
 

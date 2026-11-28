@@ -1,5 +1,5 @@
 //! HLE libSceNgs - Audio NGS stub
-//! Reimplementazione indipendente
+//! Independent reimplementation
 
 use tracing::debug;
 

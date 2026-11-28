@@ -1,13 +1,13 @@
-//! Game Loader - Carica ELF e PKG
+//! Game Loader - loads ELF and PKG files
 //! 
-//! Supporta:
-//! - ELF homebrew (non criptati)
-//! - PKG decriptati (dump personali)
-//! - SELF/EBOOT.BIN (formato PS4 ELF firmato - solo dump personali)
+//! Supported:
+//! - Homebrew ELF (unencrypted)
+//! - Decrypted PKG files (personal dumps)
+//! - SELF/EBOOT.BIN (signed PS4 ELF - personal dumps only)
 //! 
-//! NON supporta:
-//! - File PKG con DRM Sony attivo
-//! - File firmati con chiavi Sony (senza la chiave privata di Sony)
+//! Not supported:
+//! - PKG files with active Sony DRM
+//! - Files signed with Sony keys; the private key is not available
 
 use anyhow::{Result, bail};
 use tracing::{info, debug, warn};
@@ -18,16 +18,16 @@ use std::sync::Arc;
 use crate::memory::{MemorySystem, MemoryProtection};
 use crate::kernel::Kernel;
 
-/// Tipo di file eseguibile
+/// Executable file type
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ExecutableType {
-    /// ELF standard (homebrew)
+    /// Standard ELF (homebrew)
     Elf,
     /// SELF - Signed ELF PS4 (dump personale)
     Self_,
     /// PKG package (decriptato)
     Pkg,
-    /// Sconosciuto
+    /// Unknown
     Unknown,
 }
 
@@ -41,26 +41,26 @@ impl GameLoader {
         Self { memory, kernel }
     }
 
-    /// Carica un gioco/applicazione PS4
+    /// Loads a PS4 game or application
     pub fn load(&self, path: &Path) -> Result<u64> {
-        info!("Caricamento: {:?}", path);
+        info!("Loading: {:?}", path);
         
         let data = fs::read(path)?;
         
         let exe_type = self.detect_type(&data);
-        info!("Tipo file: {:?}", exe_type);
+        info!("File type: {:?}", exe_type);
         
         match exe_type {
             ExecutableType::Elf => self.load_elf(&data),
             ExecutableType::Self_ => self.load_self(&data),
             ExecutableType::Pkg => self.load_pkg(path, &data),
             ExecutableType::Unknown => {
-                bail!("Formato file non riconosciuto: {:?}", path)
+                bail!("Unrecognised file format: {:?}", path)
             }
         }
     }
 
-    /// Detecta il tipo di file dall'header
+    /// Detects the file type from its header
     fn detect_type(&self, data: &[u8]) -> ExecutableType {
         if data.len() < 4 { return ExecutableType::Unknown; }
         
@@ -72,34 +72,34 @@ impl GameLoader {
         }
     }
 
-    /// Carica ELF standard (homebrew PS4)
+    /// Loads a standard ELF (PS4 homebrew)
     fn load_elf(&self, data: &[u8]) -> Result<u64> {
         info!("Parsing ELF...");
         
-        // Verifica ELF magic
+        // Check the ELF magic
         if &data[0..4] != b"\x7fELF" {
-            bail!("ELF magic non valido");
+            bail!("Invalid ELF magic");
         }
         
         // ELF header (64-bit, little-endian)
-        if data[4] != 2 { bail!("ELF deve essere 64-bit"); }
-        if data[5] != 1 { bail!("ELF deve essere little-endian"); }
+        if data[4] != 2 { bail!("ELF file must be 64-bit"); }
+        if data[5] != 1 { bail!("ELF file must be little-endian"); }
         
-        // e_entry: entry point (offset 24 per ELF64)
+        // e_entry: entry point (offset 24 in ELF64)
         let entry = u64::from_le_bytes(data[24..32].try_into()?);
         
         // e_phoff: program header table offset (offset 32)
         let phoff = u64::from_le_bytes(data[32..40].try_into()?) as usize;
         
-        // e_phentsize: dimensione program header entry (offset 54)
+        // e_phentsize: program header entry size (offset 54)
         let phentsize = u16::from_le_bytes(data[54..56].try_into()?) as usize;
         
-        // e_phnum: numero program headers (offset 56)
+        // e_phnum: number of program headers (offset 56)
         let phnum = u16::from_le_bytes(data[56..58].try_into()?) as usize;
         
         info!("ELF: entry={:#x}, {} program headers", entry, phnum);
         
-        // Carica segment PT_LOAD
+        // Load the PT_LOAD segments
         for i in 0..phnum {
             let ph_offset = phoff + i * phentsize;
             if ph_offset + phentsize > data.len() { break; }
@@ -129,10 +129,10 @@ impl GameLoader {
                 if prot.execute { "x" } else { "-" },
             );
             
-            // Mappa il segment in memoria virtuale
+            // Map the segment into virtual memory
             self.memory.mmap(p_vaddr, p_memsz, prot, "elf_segment")?;
             
-            // Copia dati file in memoria
+            // Copy the file data into memory
             if p_filesz > 0 {
                 let seg_data = &data[p_offset..p_offset + p_filesz.min(data.len() - p_offset)];
                 self.memory.write_bytes(p_vaddr, seg_data)?;
@@ -143,7 +143,7 @@ impl GameLoader {
         Ok(entry)
     }
 
-    /// Carica SELF (Signed ELF) - formato PS4
+    /// Loads a SELF (signed ELF) file
     fn load_self(&self, data: &[u8]) -> Result<u64> {
         info!("Parsing SELF...");
         
@@ -151,21 +151,21 @@ impl GameLoader {
         // Offset 0: magic 0x4F153D1D
         // Offset 4: version
         // Offset 8: flags
-        // Offset 16: ELF offset dentro il SELF
+        // Offset 16: offset of the ELF inside the SELF
         
         if data.len() < 32 {
-            bail!("SELF troppo piccolo");
+            bail!("SELF file is too small");
         }
         
-        // Il SELF contiene un ELF embedded
-        // Offset all'ELF interno (solitamente 0x100 o similare)
-        // Questo varia per giochi commerciali (non supportato senza chiavi Sony)
-        // Per homebrew firmati con chiavi pubbliche: offset è 0x100
+        // The SELF embeds an ELF image
+        // Offset of the inner ELF (usually 0x100 or similar)
+        // This varies for retail games, which need Sony keys and are unsupported
+        // For homebrew signed with public keys the offset is 0x100
         
         let elf_offset = 0x100usize;
         
         if elf_offset >= data.len() {
-            bail!("SELF non valido o criptato con chiavi Sony (non supportato)");
+            bail!("SELF file is invalid or encrypted with Sony keys, which are not supported");
         }
         
         let elf_data = &data[elf_offset..];
@@ -173,12 +173,12 @@ impl GameLoader {
         if elf_data.len() >= 4 && &elf_data[0..4] == b"\x7fELF" {
             self.load_elf(elf_data)
         } else {
-            bail!("SELF criptato: questo file richiede chiavi Sony proprietarie. \
-                   Solo homebrew o dump personali decriptati sono supportati.")
+            bail!("Encrypted SELF: this file needs proprietary Sony keys. \
+                   Only homebrew and decrypted personal dumps are supported.")
         }
     }
 
-    /// Carica PKG (PS4 Package)
+    /// Loads a PKG (PS4 package)
     fn load_pkg(&self, path: &Path, data: &[u8]) -> Result<u64> {
         info!("Parsing PKG...");
         
@@ -191,28 +191,28 @@ impl GameLoader {
         // ...
         
         if data.len() < 0x1000 {
-            bail!("PKG troppo piccolo o corrotto");
+            bail!("PKG file is too small or corrupted");
         }
         
-        // Controlla se il PKG è criptato (commerciale) o decriptato (dump personale)
-        // I PKG commerciali hanno la sezione dati criptata con AES-128-CBC
-        // con chiavi specifiche Sony -> NON supportato
+        // Check whether the PKG is encrypted (retail) or decrypted (personal dump)
+        // Retail PKGs encrypt the data section with AES-128-CBC
+        // using Sony keys -> not supported
         
-        // Per questa implementazione: solo PKG con contenuto decriptato
-        // (es: creati da toolkit open source o fake-pkg-generator per homebrew)
+        // This implementation only accepts PKGs with decrypted content
+        // (for example produced by open-source toolkits for homebrew)
         
-        // Estrai eboot.bin dal PKG
+        // Extract eboot.bin from the PKG
         let game_dir = path.parent().unwrap_or(Path::new("."));
         let eboot_path = game_dir.join("eboot.bin");
         
         if eboot_path.exists() {
-            info!("Trovato eboot.bin, caricamento...");
+            info!("Found eboot.bin, loading it");
             let eboot_data = fs::read(&eboot_path)?;
             return self.load_self(&eboot_data);
         }
         
-        // Cerca eboot.bin nel PKG
-        warn!("PKG: estrazione non ancora implementata, cercare eboot.bin nella stessa cartella");
-        bail!("Estrai manualmente eboot.bin dal PKG e riprova")
+        // Look for eboot.bin inside the PKG
+        warn!("PKG extraction is not implemented yet; look for eboot.bin next to the archive");
+        bail!("Extract eboot.bin from the PKG manually and try again")
     }
 }

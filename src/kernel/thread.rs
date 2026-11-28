@@ -28,7 +28,7 @@ impl Thread {
             entry_point: entry,
             stack_addr,
             stack_size,
-            priority: 700, // Priorità default PS4
+            priority: 700, // Default PS4 priority
         }
     }
 }

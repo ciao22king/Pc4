@@ -1,4 +1,4 @@
-# .gitignore per Pc4
+# .gitignore for Pc4
 
 # Rust
 /target/
@@ -17,11 +17,11 @@ Cargo.lock
 .idea/
 *.swp
 
-# Shader cache (generata a runtime)
+# Shader cache (generated at runtime)
 cache/
 
-# IMPORTANTE: Nessun file Sony deve mai essere incluso nel repo
-# Questi pattern assicurano che non vengano accidentalmente committati
+# IMPORTANT: no Sony file must ever be committed to this repository
+# These patterns keep them from being committed by accident
 PS4UPDATE.PUP
 *.pup
 *.pkg
@@ -30,7 +30,7 @@ PS4UPDATE.PUP
 *firmware*.bin
 sce_sys/
 system/
-# Chiavi crittografiche
+# Cryptographic keys
 *.key
 *.pem
 *.pfx
@@ -44,3 +44,6 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Agent workspace notes
+.openhands/

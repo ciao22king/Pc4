@@ -1,9 +1,9 @@
-//! HLE libSce pad - Controller PS4 DualShock 4 (HLE)
-//! Reimplementazione indipendente
+//! HLE libScePad - DualShock 4 controller
+//! Independent reimplementation
 
 use tracing::debug;
 
-/// Stato pulsanti DualShock 4
+/// DualShock 4 button state
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScePadData {
@@ -18,7 +18,7 @@ pub struct ScePadData {
     pub connected: bool,
 }
 
-/// Bit pulsanti DS4
+/// DualShock 4 button bits
 pub mod buttons {
     pub const L3:        u32 = 1 << 1;
     pub const R3:        u32 = 1 << 2;
@@ -55,9 +55,9 @@ pub fn hle_pad_read_state(args: &[u64]) -> u64 {
     
     debug!("scePadReadState(handle={}, data={:#x})", _handle, data_addr);
     
-    // TODO: leggi stato reale da gamepad connesso (via SDL2/evdev)
-    // Per ora: pad disconnesso
-    // In futuro: popola ScePadData con input reali
+    // TODO: read the state of a connected gamepad (SDL2/evdev)
+    // For now the pad reports as disconnected
+    // TODO: fill ScePadData with real input
     
     0 // SCE_OK
 }

@@ -16,9 +16,8 @@ $ErrorActionPreference = "Stop"
 # ── Colors / helpers ──────────────────────────────────────────
 function Write-Header {
     Write-Host ""
-    Write-Host "╔══════════════════════════════════════════╗" -ForegroundColor Cyan
-    Write-Host "║   🎮  Pc4  PS4 Emulator  Installer      ║" -ForegroundColor Cyan
-    Write-Host "╚══════════════════════════════════════════╝" -ForegroundColor Cyan
+    Write-Host "Pc4 installer" -ForegroundColor Cyan
+    Write-Host "PlayStation 4 emulator for Windows" -ForegroundColor Cyan
     Write-Host ""
 }
 
@@ -30,7 +29,7 @@ function Write-Err   { param($msg) Write-Host "[ERR]  $msg" -ForegroundColor Red
 function Test-Command { param($cmd) return [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 
 if ($Help) {
-    Write-Host "Uso: .\install.ps1 [-NoJit] [-DebugBuild] [-Prefix <dir>]"
+    Write-Host "Usage: .\install.ps1 [-NoJit] [-DebugBuild] [-Prefix <dir>]"
     exit 0
 }
 
@@ -40,135 +39,135 @@ Write-Header
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Write-Warn "Non amministratore. Alcune dipendenze potrebbero richiedere i permessi di admin."
+    Write-Warn "Not running as administrator. Some dependencies may need admin rights."
 }
 
 # ── 1. Winget check ───────────────────────────────────────────
 $hasWinget = Test-Command "winget"
 if (-not $hasWinget) {
-    Write-Warn "winget non trovato. Scarica App Installer da Microsoft Store."
-    Write-Warn "In alternativa installa manualmente: Rust, CMake, Vulkan SDK, Git"
+    Write-Warn "winget not found. Install App Installer from the Microsoft Store."
+    Write-Warn "Alternatively install manually: Rust, CMake, Vulkan SDK, Git"
 }
 
 # ── 2. Git ────────────────────────────────────────────────────
-Write-Info "Verifica Git..."
+Write-Info "Checking for Git..."
 if (-not (Test-Command "git")) {
     if ($hasWinget) {
-        Write-Info "Installazione Git..."
+        Write-Info "Installing Git..."
         winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements
-        # Ricarica PATH
+        # Reload PATH
         $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" +
                     [System.Environment]::GetEnvironmentVariable("Path","User")
     } else {
-        Write-Err "Git non trovato. Installa da https://git-scm.com/download/win"
+        Write-Err "Git not found. Install it from https://git-scm.com/download/win"
     }
 } else {
     $gitVer = git --version
-    Write-Ok "$gitVer trovato"
+    Write-Ok "$gitVer found"
 }
 
 # ── 3. Rust / Cargo ───────────────────────────────────────────
-Write-Info "Verifica Rust..."
+Write-Info "Checking for Rust..."
 if (-not (Test-Command "cargo")) {
-    Write-Info "Installazione Rust tramite rustup..."
+    Write-Info "Installing Rust through rustup..."
     if ($hasWinget) {
         winget install -e --id Rustlang.Rustup --accept-source-agreements --accept-package-agreements
     } else {
-        # Scarica rustup-init.exe
+        # Download rustup-init.exe
         $rustupUrl  = "https://win.rustup.rs/x86_64"
         $rustupPath = "$env:TEMP\rustup-init.exe"
-        Write-Info "Download rustup-init.exe..."
+        Write-Info "Downloading rustup-init.exe..."
         Invoke-WebRequest -Uri $rustupUrl -OutFile $rustupPath -UseBasicParsing
         Start-Process -FilePath $rustupPath -ArgumentList "-y","--default-toolchain","stable" -Wait
     }
-    # Ricarica PATH
+    # Reload PATH
     $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
-    Write-Ok "Rust installato"
+    Write-Ok "Rust installed"
 } else {
     $rustVer = rustc --version
-    Write-Ok "$rustVer trovato"
+    Write-Ok "$rustVer found"
 }
 
 # ── 4. CMake ──────────────────────────────────────────────────
-Write-Info "Verifica CMake..."
+Write-Info "Checking for CMake..."
 if (-not (Test-Command "cmake")) {
     if ($hasWinget) {
-        Write-Info "Installazione CMake..."
+        Write-Info "Installing CMake..."
         winget install -e --id Kitware.CMake --accept-source-agreements --accept-package-agreements
         $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + $env:Path
     } else {
-        Write-Warn "CMake non trovato. Scarica da https://cmake.org/download/"
+        Write-Warn "CMake not found. Download it from https://cmake.org/download/"
     }
 } else {
-    Write-Ok "CMake trovato: $(cmake --version | Select-Object -First 1)"
+    Write-Ok "CMake found: $(cmake --version | Select-Object -First 1)"
 }
 
 # ── 5. Visual Studio Build Tools / MSVC ───────────────────────
-Write-Info "Verifica MSVC Build Tools..."
+Write-Info "Checking for MSVC build tools..."
 $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (Test-Path $vsWhere) {
     $vsPath = & $vsWhere -latest -property installationPath 2>$null
     if ($vsPath) {
-        Write-Ok "Visual Studio trovato: $vsPath"
+        Write-Ok "Visual Studio found: $vsPath"
     }
 } else {
     if ($hasWinget) {
-        Write-Info "Installazione Visual Studio Build Tools 2022..."
+        Write-Info "Installing Visual Studio Build Tools 2022..."
         winget install -e --id Microsoft.VisualStudio.2022.BuildTools `
             --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" `
             --accept-source-agreements --accept-package-agreements
-        Write-Ok "Build Tools installati"
+        Write-Ok "Build tools installed"
     } else {
-        Write-Warn "MSVC non trovato. Installa Visual Studio Build Tools 2022 da:"
+        Write-Warn "MSVC not found. Install Visual Studio Build Tools 2022 from:"
         Write-Warn "  https://visualstudio.microsoft.com/visual-cpp-build-tools/"
     }
 }
 
 # ── 6. Vulkan SDK ─────────────────────────────────────────────
-Write-Info "Verifica Vulkan SDK..."
+Write-Info "Checking for the Vulkan SDK..."
 $vulkanSdk = $env:VULKAN_SDK
 if (-not $vulkanSdk -or -not (Test-Path $vulkanSdk)) {
-    Write-Warn "Vulkan SDK non trovato."
+    Write-Warn "Vulkan SDK not found."
     if ($hasWinget) {
-        Write-Info "Installazione LunarG Vulkan SDK..."
+        Write-Info "Installing the LunarG Vulkan SDK..."
         winget install -e --id KhronosGroup.VulkanSDK --accept-source-agreements --accept-package-agreements
-        # Dopo installazione, ricarica variabili d'ambiente
+        # Reload environment variables after the install
         $env:VULKAN_SDK = "C:\VulkanSDK\" + ((Get-ChildItem "C:\VulkanSDK" -ErrorAction SilentlyContinue |
             Sort-Object Name | Select-Object -Last 1).Name)
-        Write-Ok "Vulkan SDK installato"
+        Write-Ok "Vulkan SDK installed"
     } else {
-        Write-Warn "Scarica Vulkan SDK da: https://vulkan.lunarg.com/sdk/home#windows"
-        Write-Warn "Poi riesegui questo script."
+        Write-Warn "Download the Vulkan SDK from https://vulkan.lunarg.com/sdk/home#windows"
+        Write-Warn "Then run this script again."
     }
 } else {
     Write-Ok "Vulkan SDK: $vulkanSdk"
 }
 
-# ── 7. Clona repo ─────────────────────────────────────────────
+# ── 7. Clone the repository ─────────────────────────────────────────────
 $srcDir = "$Prefix\src"
-Write-Info "Preparazione sorgenti in $srcDir..."
+Write-Info "Preparing sources in $srcDir..."
 
 if (-not (Test-Path "$srcDir\.git")) {
     New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
     git clone https://github.com/ciao22king/Pc4.git $srcDir
 } else {
-    Write-Info "Aggiornamento repo..."
+    Write-Info "Updating the repository..."
     git -C $srcDir pull --rebase
 }
-Write-Ok "Sorgenti pronti"
+Write-Ok "Sources ready"
 
 # ── 8. Build ──────────────────────────────────────────────────
-Write-Info "Build Pc4..."
+Write-Info "Building Pc4..."
 Push-Location $srcDir
 
 $features = ""
 if (-not $NoJit) {
-    # Controlla LLVM
+    # Check for LLVM
     if (Test-Command "llvm-config") {
         $features = "--features jit"
-        Write-Info "JIT LLVM abilitato"
+        Write-Info "LLVM JIT enabled"
     } else {
-        Write-Warn "LLVM non trovato — build senza JIT (più lento)"
+        Write-Warn "LLVM not found - building without JIT (slower)"
     }
 }
 
@@ -181,33 +180,33 @@ if ($DebugBuild) {
 }
 
 Pop-Location
-Write-Ok "Build completata"
+Write-Ok "Build finished"
 
-# ── 9. Installa binario ───────────────────────────────────────
+# ── 9. Install the binary ───────────────────────────────────────
 $binDir = "$Prefix\bin"
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 Copy-Item "$srcDir\$binary" "$binDir\pc4.exe" -Force
 
-# Directory dati e cache
+# Data and cache directories
 $dataDir  = "$env:APPDATA\Pc4"
 $cacheDir = "$env:LOCALAPPDATA\Pc4\cache"
 New-Item -ItemType Directory -Force -Path "$dataDir\saves"       | Out-Null
 New-Item -ItemType Directory -Force -Path "$cacheDir\shaders"    | Out-Null
-Write-Ok "File installati in $binDir"
+Write-Ok "Files installed into $binDir"
 
-# ── 10. Aggiungi al PATH utente ───────────────────────────────
-Write-Info "Aggiornamento PATH utente..."
+# ── 10. Add to the user PATH ───────────────────────────────
+Write-Info "Updating the user PATH..."
 $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath -notlike "*$binDir*") {
     [System.Environment]::SetEnvironmentVariable("Path", "$userPath;$binDir", "User")
     $env:Path = "$env:Path;$binDir"
-    Write-Ok "PATH aggiornato (riavvia il terminale per applicare)"
+    Write-Ok "PATH updated (restart the terminal to apply it)"
 } else {
-    Write-Ok "PATH già configurato"
+    Write-Ok "PATH already configured"
 }
 
-# ── 11. Shortcut Desktop ─────────────────────────────────────
-Write-Info "Creazione shortcut sul Desktop..."
+# ── 11. Desktop shortcut ─────────────────────────────────────
+Write-Info "Creating the desktop shortcut..."
 try {
     $wsh     = New-Object -ComObject WScript.Shell
     $desktop = $wsh.SpecialFolders("Desktop")
@@ -216,19 +215,17 @@ try {
     $link.WorkingDirectory = $dataDir
     $link.Description      = "Pc4 PS4 Emulator"
     $link.Save()
-    Write-Ok "Shortcut creato sul Desktop"
+    Write-Ok "Desktop shortcut created"
 } catch {
-    Write-Warn "Shortcut non creato: $_"
+    Write-Warn "Shortcut not created: $_"
 }
 
 # ── Done ──────────────────────────────────────────────────────
 Write-Host ""
-Write-Host "╔══════════════════════════════════════════╗" -ForegroundColor Green
-Write-Host "║  ✅  Pc4 installato con successo!        ║" -ForegroundColor Green
-Write-Host "╚══════════════════════════════════════════╝" -ForegroundColor Green
+Write-Host "Pc4 installed successfully." -ForegroundColor Green
 Write-Host ""
-Write-Host "  Uso:   pc4 path\al\gioco.elf" -ForegroundColor Cyan
-Write-Host "  Help:  pc4 --help"            -ForegroundColor Cyan
+Write-Host "  Usage: pc4 path\to\game.elf" -ForegroundColor Cyan
+Write-Host "  Help:  pc4 --help" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "  ⚖️  Ricorda: usa solo giochi di cui sei proprietario legittimo."
+Write-Host "  Use only games you legally own."
 Write-Host ""

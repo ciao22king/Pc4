@@ -1,5 +1,5 @@
 //! HLE libSceAvPlayer - Media Player stub
-//! Reimplementazione indipendente
+//! Independent reimplementation
 
 use tracing::debug;
 

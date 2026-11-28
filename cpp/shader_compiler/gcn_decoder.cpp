@@ -1,2 +1,2 @@
 // GCN to SPIR-V translator
-// File vuoto per struttura progetto
+// Placeholder, keeps the project layout stable

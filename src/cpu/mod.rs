@@ -1,15 +1,15 @@
 //! CPU Emulation - AMD Jaguar x86-64
 //! 
-//! La PS4 usa un processore AMD Jaguar a 8 core x86-64.
-//! L'emulazione su host x86-64 permette esecuzione quasi-nativa
-//! con solo syscall patching necessario.
+//! The PS4 uses an 8-core AMD Jaguar x86-64 processor.
+//! Emulating on an x86-64 host allows near-native execution,
+//! so only syscall patching is required.
 
 use anyhow::Result;
 use tracing::{info, trace};
 use std::sync::Arc;
 use crate::memory::MemorySystem;
 
-/// Registri x86-64
+/// x86-64 registers
 #[derive(Debug, Default, Clone)]
 pub struct Registers {
     // General Purpose Registers
@@ -33,16 +33,16 @@ pub struct Registers {
     pub ymm: [[u8; 32]; 16],  // AVX
 }
 
-/// Modalità di esecuzione CPU
+/// CPU execution mode
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CpuMode {
-    /// Interprete software (lento ma sempre corretto)
+    /// Software interpreter (slow but always correct)
     Interpreter,
-    /// JIT via LLVM (veloce)
+    /// LLVM JIT (fast)
     Jit,
 }
 
-/// CPU Core singolo (PS4 ha 8 core)
+/// A single CPU core (the PS4 has eight)
 pub struct CpuCore {
     pub id: usize,
     pub regs: Registers,
@@ -62,13 +62,13 @@ impl CpuCore {
         }
     }
 
-    /// Esegui un'istruzione (interpreter mode)
+    /// Executes one instruction (interpreter mode)
     pub fn step_interpreter(&mut self, memory: &MemorySystem) -> Result<()> {
-        // Fetch istruzione
+        // Fetch the instruction
         let _instr_bytes = memory.read_bytes(self.regs.rip, 15)?;
         
-        // Decode - qui si userebbe un decoder x86 completo
-        // Per ora placeholder
+        // Decode - a full x86 decoder would live here
+        // Placeholder for now
         trace!("Core {}: RIP={:#x}", self.id, self.regs.rip);
         
         self.cycles += 1;
@@ -76,16 +76,16 @@ impl CpuCore {
     }
 }
 
-/// Sistema CPU completo (8 core)
+/// Complete CPU system (8 cores)
 pub struct Cpu {
     cores: Vec<CpuCore>,
     mode: CpuMode,
     memory: Arc<MemorySystem>,
     
-    /// Entry point del gioco
+    /// Game entry point
     entry_point: u64,
     
-    /// Thread ID del core principale
+    /// Thread ID of the main core
     main_core: usize,
 }
 
@@ -97,10 +97,10 @@ impl Cpu {
     ) -> Result<Self> {
         let mode = if enable_jit { CpuMode::Jit } else { CpuMode::Interpreter };
         
-        // PS4 ha sempre 8 core fisici
+        // The PS4 always has eight physical cores
         let num_cores = 8.min(num_threads.max(1));
         
-        info!("🖥️  CPU: {} core, modalità {:?}", num_cores, mode);
+        info!("CPU: {} cores, mode {:?}", num_cores, mode);
         
         let cores = (0..num_cores)
             .map(|id| CpuCore::new(id, mode))
@@ -121,10 +121,10 @@ impl Cpu {
         info!("CPU entry point: {:#x}", addr);
     }
 
-    /// Esegui N cicli su tutti i core
+    /// Runs N cycles on every core
     pub fn step(&mut self, cycles: u64) -> Result<()> {
-        // Per ora esegui solo core 0 (main thread)
-        // In futuro: thread scheduling multi-core
+        // Only core 0 (the main thread) runs for now
+        // TODO: multi-core thread scheduling
         let core = &mut self.cores[self.main_core];
         
         if core.halted {
@@ -137,8 +137,8 @@ impl Cpu {
                     core.step_interpreter(&self.memory)?;
                 }
                 CpuMode::Jit => {
-                    // JIT: compila blocco basic block e esegui
-                    // TODO: implementazione LLVM JIT
+                    // JIT: compile the basic block, then run it
+                    // TODO: LLVM JIT implementation
                     core.step_interpreter(&self.memory)?;
                 }
             }

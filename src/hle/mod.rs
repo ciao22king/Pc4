@@ -1,13 +1,13 @@
-//! HLE (High Level Emulation) - Librerie PS4
+//! HLE (High Level Emulation) - PS4 libraries
 //! 
-//! Reimplementazione indipendente delle librerie PS4 (libSce*).
+//! Independent reimplementation of the PS4 libraries (libSce*).
 //! 
-//! NOTA LEGALE: Queste sono implementazioni ORIGINALI basate su:
-//! - Reverse engineering (legale per interoperabilità)
-//! - Documentazione pubblica
-//! - Comportamento osservato
+//! LEGAL NOTE: these are ORIGINAL implementations based on:
+//! - Reverse engineering (lawful for interoperability)
+//! - Public documentation
+//! - Observed behaviour
 //! 
-//! NON è una copia delle librerie Sony. NON ridistribuisce codice Sony.
+//! It is not a copy of the Sony libraries and ships no Sony code.
 
 pub mod libc;
 pub mod libkernel;
@@ -19,10 +19,10 @@ use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, warn};
 
-/// Tipo funzione HLE
+/// HLE function signature
 pub type HleFunction = fn(&[u64]) -> u64;
 
-/// Registro funzioni HLE
+/// HLE function registry
 pub struct HleRegistry {
     functions: HashMap<String, HleFunction>,
 }
@@ -33,7 +33,7 @@ impl HleRegistry {
             functions: HashMap::new(),
         };
         
-        // Registra tutte le funzioni HLE disponibili
+        // Register every available HLE function
         reg.register_libc();
         reg.register_libkernel();
         reg.register_libscepad();
@@ -54,7 +54,7 @@ impl HleRegistry {
         match self.lookup(name) {
             Some(func) => Ok(func(args)),
             None => {
-                warn!("HLE: funzione non implementata: {}", name);
+                warn!("HLE: function not implemented: {}", name);
                 Ok(0) // STUB
             }
         }

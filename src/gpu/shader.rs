@@ -1,14 +1,14 @@
 //! GCN Shader Compiler
 //! 
-//! Converte shader GCN bytecode (PS4) in SPIR-V (Vulkan).
-//! Implementazione indipendente, NON usa tool Sony.
+//! Converts GCN bytecode shaders (PS4) into SPIR-V (Vulkan).
+//! Independent implementation; no Sony tooling is used.
 //! 
-//! GCN ISA reference: documentazione AMD pubblica.
+//! GCN ISA reference: public AMD documentation.
 
 use anyhow::Result;
 use tracing::{debug, warn};
 
-/// Tipo di shader GCN
+/// GCN shader stage
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ShaderType {
     Vertex,
@@ -19,7 +19,7 @@ pub enum ShaderType {
     Domain,     // Tessellation Evaluation
 }
 
-/// Shader GCN compilato
+/// A compiled GCN shader
 pub struct GcnShader {
     pub shader_type: ShaderType,
     pub bytecode: Vec<u32>,
@@ -27,7 +27,7 @@ pub struct GcnShader {
 }
 
 impl GcnShader {
-    /// Compila GCN bytecode in SPIR-V
+    /// Compiles GCN bytecode into SPIR-V
     pub fn compile(bytecode: &[u32], shader_type: ShaderType) -> Result<Self> {
         debug!("Compilazione shader {:?}: {} dwords", shader_type, bytecode.len());
         
@@ -42,12 +42,12 @@ impl GcnShader {
     }
 }
 
-/// Traduttore GCN ISA -> SPIR-V
+/// GCN ISA -> SPIR-V translator
 struct GcnToSpirv {
     shader_type: ShaderType,
     spirv_instructions: Vec<u32>,
     
-    // ID counter SPIR-V
+    // SPIR-V id counter
     next_id: u32,
 }
 
@@ -66,35 +66,35 @@ impl GcnToSpirv {
         id
     }
 
-    /// Traduce GCN bytecode in SPIR-V
+    /// Translates GCN bytecode into SPIR-V
     fn translate(&mut self, bytecode: &[u32]) -> Result<Vec<u32>> {
-        // Emetti header SPIR-V
+        // Emit the SPIR-V header
         self.emit_header();
         
         let mut pc = 0usize;
         while pc < bytecode.len() {
             let instr = bytecode[pc];
             
-            // Decodifica istruzione GCN
+            // Decode the GCN instruction
             let (opcode_type, opcode) = decode_gcn_instruction(instr);
             
             match opcode_type {
-                // SOP2 - Scalar ALU 2 operandi
+                // SOP2 - scalar ALU, two operands
                 GcnOpcodeType::Sop2 => {
                     self.translate_sop2(opcode, instr, &bytecode[pc..])?;
                     pc += 1;
                 }
-                // VOP2 - Vector ALU 2 operandi
+                // VOP2 - vector ALU, two operands
                 GcnOpcodeType::Vop2 => {
                     self.translate_vop2(opcode, instr, &bytecode[pc..])?;
                     pc += 1;
                 }
-                // SMEM - Scalar Memory
+                // SMEM - scalar memory
                 GcnOpcodeType::Smem => {
                     self.translate_smem(opcode, instr, &bytecode[pc..])?;
-                    pc += 2; // SMEM ha sempre un word extra
+                    pc += 2; // SMEM always carries one extra word
                 }
-                // EXP - Export (output vertex/pixel)
+                // EXP - export (vertex/pixel output)
                 GcnOpcodeType::Exp => {
                     self.translate_exp(instr)?;
                     pc += 2;
@@ -111,7 +111,7 @@ impl GcnToSpirv {
     }
 
     fn emit_header(&mut self) {
-        // SPIR-V magic number e header
+        // SPIR-V magic number and header
         self.spirv_instructions.extend_from_slice(&[
             0x07230203,  // Magic
             0x00010500,  // Version 1.5
@@ -124,14 +124,14 @@ impl GcnToSpirv {
     fn translate_sop2(&mut self, op: u32, _instr: u32, _rest: &[u32]) -> Result<()> {
         // SOP2 operations: S_ADD_U32, S_SUB_U32, etc.
         debug!("SOP2 op={:#x}", op);
-        // TODO: emetti SPIR-V IAdd, ISub, etc.
+        // TODO: emit SPIR-V IAdd, ISub, and so on
         Ok(())
     }
 
     fn translate_vop2(&mut self, op: u32, _instr: u32, _rest: &[u32]) -> Result<()> {
         // VOP2 operations: V_ADD_F32, V_MUL_F32, etc.
         debug!("VOP2 op={:#x}", op);
-        // TODO: emetti SPIR-V FAdd, FMul, etc.
+        // TODO: emit SPIR-V FAdd, FMul, and so on
         Ok(())
     }
 
@@ -142,7 +142,7 @@ impl GcnToSpirv {
     }
 
     fn translate_exp(&mut self, _instr: u32) -> Result<()> {
-        // EXP: vertex position / pixel color output
+        // EXP: vertex position / pixel colour output
         debug!("EXP instruction");
         Ok(())
     }
@@ -152,7 +152,7 @@ impl GcnToSpirv {
     }
 }
 
-/// Tipi di opcode GCN
+/// GCN opcode types
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum GcnOpcodeType {
     Sop2,   // Scalar ALU 2-src
@@ -174,9 +174,9 @@ enum GcnOpcodeType {
     Unknown,
 }
 
-/// Decodifica tipo e opcode di un'istruzione GCN
+/// Decodes the type and opcode of a GCN instruction
 fn decode_gcn_instruction(instr: u32) -> (GcnOpcodeType, u32) {
-    // GCN usa encoding a lunghezza variabile con tipo nei bit alti
+    // GCN uses variable-length encoding with the type in the high bits
     let top9 = instr >> 23;
     
     match top9 {

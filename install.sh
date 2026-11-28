@@ -33,9 +33,8 @@ for arg in "$@"; do
 done
 
 echo ""
-echo -e "${BOLD}╔══════════════════════════════════════════╗${NC}"
-echo -e "${BOLD}║   🎮  Pc4  PS4 Emulator  Installer      ║${NC}"
-echo -e "${BOLD}╚══════════════════════════════════════════╝${NC}"
+echo -e "${BOLD}Pc4 installer${NC}"
+echo -e "PlayStation 4 emulator for Linux and macOS"
 echo ""
 
 # ── Detect OS ─────────────────────────────────────────────────
@@ -47,26 +46,26 @@ if   [[ "$OSTYPE" == "linux-gnu"* ]]; then
     elif command -v dnf  &>/dev/null; then PKG_MGR="dnf";
     elif command -v pacman &>/dev/null; then PKG_MGR="pacman"; fi
 elif [[ "$OSTYPE" == "darwin"* ]];    then OS="macos"; PKG_MGR="brew";
-else die "Sistema operativo non supportato: $OSTYPE"; fi
+else die "Unsupported operating system: $OSTYPE"; fi
 
 info "OS: $OS  |  Prefix: $PREFIX  |  JIT: $ENABLE_JIT"
 echo ""
 
 # ── 1. Rust ───────────────────────────────────────────────────
-info "Verifica Rust..."
+info "Checking for Rust..."
 if ! command -v cargo &>/dev/null; then
-    warn "Rust non trovato. Installazione tramite rustup..."
+    warn "Rust not found; installing through rustup..."
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
     # shellcheck source=/dev/null
     source "$HOME/.cargo/env"
-    ok "Rust installato"
+    ok "Rust installed"
 else
     RUST_VER=$(rustc --version | awk '{print $2}')
-    ok "Rust $RUST_VER trovato"
+    ok "Rust $RUST_VER found"
 fi
 
-# ── 2. Dipendenze di sistema ──────────────────────────────────
-info "Installazione dipendenze di sistema..."
+# ── 2. System dependencies ──────────────────────────────────
+info "Installing system dependencies..."
 
 install_linux_apt() {
     sudo apt-get update -qq
@@ -77,7 +76,7 @@ install_linux_apt() {
         libsdl2-dev \
         pkg-config \
         git
-    ok "Dipendenze apt installate"
+    ok "apt dependencies installed"
 }
 
 install_linux_dnf() {
@@ -88,7 +87,7 @@ install_linux_dnf() {
         SDL2-devel \
         pkg-config \
         git
-    ok "Dipendenze dnf installate"
+    ok "dnf dependencies installed"
 }
 
 install_linux_pacman() {
@@ -99,16 +98,16 @@ install_linux_pacman() {
         sdl2 \
         pkg-config \
         git
-    ok "Dipendenze pacman installate"
+    ok "pacman dependencies installed"
 }
 
 install_macos() {
     if ! command -v brew &>/dev/null; then
-        warn "Homebrew non trovato. Installazione..."
+        warn "Homebrew not found; installing it..."
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
     brew install cmake llvm sdl2 molten-vk pkg-config
-    ok "Dipendenze brew installate"
+    ok "Homebrew dependencies installed"
 }
 
 case "$PKG_MGR" in
@@ -116,46 +115,46 @@ case "$PKG_MGR" in
     dnf)    install_linux_dnf ;;
     pacman) install_linux_pacman ;;
     brew)   install_macos ;;
-    *)      warn "Package manager non riconosciuto. Installa manualmente: cmake clang libvulkan-dev libasound2-dev" ;;
+    *)      warn "Unrecognised package manager. Install manually: cmake clang libvulkan-dev libasound2-dev" ;;
 esac
 
-# ── 3. Verifica Vulkan ────────────────────────────────────────
-info "Verifica Vulkan..."
+# ── 3. Vulkan check ────────────────────────────────────────
+info "Checking for Vulkan..."
 if command -v vulkaninfo &>/dev/null; then
     if vulkaninfo --summary 2>/dev/null | grep -q "GPU"; then
-        ok "Vulkan disponibile"
+        ok "Vulkan is available"
     else
-        warn "Vulkan installato ma nessuna GPU rilevata (OK per VM/CI)"
+        warn "Vulkan is installed but no GPU was detected (fine for VMs and CI)"
     fi
 else
-    warn "vulkaninfo non trovato — continua comunque"
+    warn "vulkaninfo not found - continuing anyway"
 fi
 
-# ── 4. Clona o aggiorna repo ──────────────────────────────────
+# ── 4. Clone or update the repository ──────────────────────────────────
 PC4_SRC="${PC4_SRC:-$HOME/Pc4}"
 
 if [[ ! -d "$PC4_SRC/.git" ]]; then
-    info "Clonazione Pc4 da GitHub..."
+    info "Cloning Pc4 from GitHub..."
     git clone https://github.com/ciao22king/Pc4.git "$PC4_SRC" \
-        || die "Clonazione fallita. Imposta PC4_SRC se hai già i sorgenti."
+        || die "Clone failed. Set PC4_SRC if the sources are already on disk."
 else
-    info "Aggiornamento Pc4..."
+    info "Updating Pc4..."
     git -C "$PC4_SRC" pull --rebase
 fi
-ok "Sorgenti pronti in $PC4_SRC"
+ok "Sources ready in $PC4_SRC"
 
 # ── 5. Build ──────────────────────────────────────────────────
-info "Build Pc4 ($BUILD_TYPE)..."
+info "Building Pc4 ($BUILD_TYPE)..."
 cd "$PC4_SRC"
 
 FEATURES=""
 if $ENABLE_JIT; then
-    # Controlla se LLVM è disponibile
+    # Check whether LLVM is available
     if command -v llvm-config &>/dev/null || command -v llvm-config-17 &>/dev/null; then
         FEATURES="--features jit"
-        info "JIT LLVM abilitato"
+        info "LLVM JIT enabled"
     else
-        warn "LLVM non trovato — build senza JIT"
+        warn "LLVM not found - building without JIT"
     fi
 fi
 
@@ -167,15 +166,14 @@ else
     BINARY="target/debug/pc4"
 fi
 
-ok "Build completata"
+ok "Build finished"
 
-# ── 6. Installa ───────────────────────────────────────────────
-info "Installazione in $INSTALL_DIR..."
+# ── 6. Install ───────────────────────────────────────────────
+info "Installing into $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR"
-cp "$BINARY" "$INSTALL_DIR/pc4"
-chmod +x "$INSTALL_DIR/pc4"
+install -m 755 "$BINARY" "$INSTALL_DIR/pc4"
 
-# Crea directory dati
+# Create data directories
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pc4"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/pc4"
 mkdir -p "$DATA_DIR/saves" "$CACHE_DIR/shaders"
@@ -195,25 +193,23 @@ Type=Application
 Categories=Game;Emulator;
 MimeType=application/x-elf;
 EOF
-    ok "Desktop entry creato"
+    ok "Desktop entry created"
 fi
 
 # ── 8. PATH check ─────────────────────────────────────────────
 if ! echo "$PATH" | grep -q "$INSTALL_DIR"; then
     echo ""
-    warn "$INSTALL_DIR non è nel PATH."
-    echo "  Aggiungi al tuo ~/.bashrc o ~/.zshrc:"
+    warn "$INSTALL_DIR is not on your PATH."
+    echo "  Add it to your ~/.bashrc or ~/.zshrc:"
     echo -e "  ${CYAN}export PATH=\"\$PATH:$INSTALL_DIR\"${NC}"
 fi
 
 # ── Done ──────────────────────────────────────────────────────
 echo ""
-echo -e "${GREEN}${BOLD}╔══════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}${BOLD}║  ✅  Pc4 installato con successo!        ║${NC}"
-echo -e "${GREEN}${BOLD}╚══════════════════════════════════════════╝${NC}"
+echo -e "${GREEN}${BOLD}Pc4 installed successfully.${NC}"
 echo ""
-echo -e "  Uso: ${CYAN}pc4 path/al/gioco.elf${NC}"
-echo -e "  Help: ${CYAN}pc4 --help${NC}"
+echo -e "  Usage: ${CYAN}pc4 path/to/game.elf${NC}"
+echo -e "  Help:  ${CYAN}pc4 --help${NC}"
 echo ""
-echo -e "  ⚖️  Ricorda: usa solo giochi di cui sei proprietario legittimo."
+echo -e "  Use only games you legally own."
 echo ""

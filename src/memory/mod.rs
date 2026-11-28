@@ -1,18 +1,18 @@
-//! Memory System - Gestione memoria virtuale PS4
+//! Memory System - PS4 virtual memory management
 //! 
-//! La PS4 ha 8GB GDDR5 condivisa tra CPU e GPU.
-//! Layout memoria virtuale (user space):
+//! The PS4 shares 8 GB of GDDR5 between CPU and GPU.
+//! Virtual memory layout (user space):
 //!
 //! 0x0000_0000_0000 - 0x0000_7FFF_FFFF : User Space (2GB legacy)
 //! 0x0001_0000_0000 - 0x003F_FFFF_FFFF : User Space Extended (256GB)
-//! 0xFF00_0000_0000 - 0xFFFF_FFFF_FFFF : Kernel Space (mappato, non accessibile da user)
+//! 0xFF00_0000_0000 - 0xFFFF_FFFF_FFFF : Kernel space (mapped, not reachable from user mode)
 
 use anyhow::{Result, bail};
 use tracing::{debug, warn};
 use std::collections::BTreeMap;
 use parking_lot::RwLock;
 
-/// Tipi di permessi per pagine di memoria
+/// Page permission flags
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MemoryProtection {
     pub read: bool,
@@ -28,7 +28,7 @@ impl MemoryProtection {
     pub const NONE: Self = Self { read: false, write: false, execute: false };
 }
 
-/// Regione di memoria mappata
+/// A mapped memory region
 #[derive(Debug)]
 pub struct MemoryRegion {
     pub base: u64,
@@ -58,23 +58,23 @@ impl MemoryRegion {
     }
 }
 
-/// Sistema di gestione memoria
+/// Memory management system
 pub struct MemorySystem {
-    /// Regioni di memoria mappate (ordinato per indirizzo base)
+    /// Mapped regions (sorted by base address)
     regions: RwLock<BTreeMap<u64, MemoryRegion>>,
     
-    /// Dimensione totale memoria virtuale
+    /// Total virtual memory size
     total_size: u64,
     
-    /// Prossimo indirizzo disponibile per mmap
+    /// Next free address for mmap
     next_alloc: RwLock<u64>,
 }
 
-/// Indirizzo base per allocazioni dinamiche
+/// Base address for dynamic allocations
 const ALLOC_BASE: u64 = 0x0000_0100_0000_0000;
 
 impl MemorySystem {
-    /// Crea il sistema di memoria con la dimensione specificata
+    /// Creates the memory system with the given size
     pub fn new(total_size: u64) -> Result<Self> {
         let system = Self {
             regions: RwLock::new(BTreeMap::new()),
@@ -82,7 +82,7 @@ impl MemorySystem {
             next_alloc: RwLock::new(ALLOC_BASE),
         };
 
-        // Mappa stack principale (8 MB)
+        // Map the main stack (8 MB)
         system.mmap(
             0x0000_0007_FFF8_0000,
             8 * 1024 * 1024,
@@ -94,7 +94,7 @@ impl MemorySystem {
         Ok(system)
     }
 
-    /// Mappa una regione di memoria
+    /// Maps a memory region
     pub fn mmap(
         &self,
         addr: u64,
@@ -104,7 +104,7 @@ impl MemorySystem {
     ) -> Result<u64> {
         let mut regions = self.regions.write();
         
-        // Allineamento a pagina (4KB = PS4 usa 4KB pages)
+        // Page alignment (the PS4 uses 4 KB pages)
         let page_size = 4096u64;
         let aligned_addr = if addr == 0 {
             let mut next = self.next_alloc.write();
@@ -122,16 +122,16 @@ impl MemorySystem {
         Ok(aligned_addr)
     }
 
-    /// Smappa una regione di memoria
+    /// Unmaps a memory region
     pub fn munmap(&self, addr: u64) -> Result<()> {
         let mut regions = self.regions.write();
         if regions.remove(&addr).is_none() {
-            warn!("munmap: indirizzo non trovato {:#x}", addr);
+            warn!("munmap: address {:#x} is not mapped", addr);
         }
         Ok(())
     }
 
-    /// Leggi bytes dalla memoria virtuale
+    /// Reads bytes from virtual memory
     pub fn read_bytes(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
         let regions = self.regions.read();
         
@@ -146,10 +146,10 @@ impl MemorySystem {
             }
         }
         
-        bail!("Indirizzo non mappato: {:#x}", addr)
+        bail!("Address is not mapped: {:#x}", addr)
     }
 
-    /// Scrivi bytes nella memoria virtuale  
+    /// Writes bytes to virtual memory
     pub fn write_bytes(&self, addr: u64, data: &[u8]) -> Result<()> {
         let mut regions = self.regions.write();
         
@@ -165,32 +165,32 @@ impl MemorySystem {
             }
         }
         
-        bail!("Indirizzo non mappato per scrittura: {:#x}", addr)
+        bail!("Address is not mapped for writing: {:#x}", addr)
     }
 
-    /// Leggi u32 dalla memoria
+    /// Reads a u32 from memory
     pub fn read_u32(&self, addr: u64) -> Result<u32> {
         let bytes = self.read_bytes(addr, 4)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
-    /// Leggi u64 dalla memoria
+    /// Reads a u64 from memory
     pub fn read_u64(&self, addr: u64) -> Result<u64> {
         let bytes = self.read_bytes(addr, 8)?;
         Ok(u64::from_le_bytes(bytes.try_into().unwrap()))
     }
 
-    /// Scrivi u32 nella memoria
+    /// Writes a u32 to memory
     pub fn write_u32(&self, addr: u64, val: u32) -> Result<()> {
         self.write_bytes(addr, &val.to_le_bytes())
     }
 
-    /// Scrivi u64 nella memoria
+    /// Writes a u64 to memory
     pub fn write_u64(&self, addr: u64, val: u64) -> Result<()> {
         self.write_bytes(addr, &val.to_le_bytes())
     }
 
-    /// Alloca memoria nell'heap virtuale
+    /// Allocates memory in the virtual heap
     pub fn alloc(&self, size: u64) -> Result<u64> {
         self.mmap(0, size, MemoryProtection::READ_WRITE, "heap_alloc")
     }

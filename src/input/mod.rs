@@ -1,4 +1,4 @@
-//! Input System - Controller e tastiera
+//! Input System - controller and keyboard
 
 use anyhow::Result;
 use tracing::info;
@@ -13,9 +13,9 @@ impl InputSystem {
         Ok(Self { quit_requested: false })
     }
 
-    /// Leggi eventi input e ritorna true se l'utente ha richiesto di uscire
+    /// Reads input events; returns true when the user asked to quit
     pub fn poll_quit(&self) -> bool {
-        // TODO: polling da winit event loop
+        // TODO: poll from the winit event loop
         self.quit_requested
     }
 }

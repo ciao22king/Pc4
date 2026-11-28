@@ -1,4 +1,4 @@
-// Math utilities per emulazione GPU
+// Math helpers for GPU emulation
 
 pub fn f16_to_f32(half: u16) -> f32 {
     let sign = ((half >> 15) & 1) as u32;

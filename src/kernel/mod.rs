@@ -1,11 +1,11 @@
 //! Kernel HLE (High Level Emulation) - Orbis OS Syscalls
 //! 
-//! IMPORTANTE NOTA LEGALE:
-//! Questa è un'implementazione INDIPENDENTE delle syscall PS4.
-//! NON è una copia del kernel Orbis OS di Sony.
-//! Basata su reverse engineering e documentazione pubblica.
+//! IMPORTANT LEGAL NOTE:
+//! This is an INDEPENDENT implementation of the PS4 syscalls.
+//! It is not a copy of the Sony Orbis OS kernel.
+//! It is based on reverse engineering and public documentation.
 //! 
-//! Riferimento legale: Sony v. Connectix (2000) - L'emulazione è legale.
+//! Legal precedent: Sony v. Connectix (2000) - emulation is lawful.
 
 use anyhow::Result;
 use tracing::{info, debug, warn, error};
@@ -25,8 +25,8 @@ pub mod ipc;
 use process::Process;
 use thread::Thread;
 
-/// Numero syscall PS4 (Orbis OS, derivato da FreeBSD)
-/// Documentati tramite reverse engineering
+/// PS4 syscall numbers (Orbis OS, derived from FreeBSD)
+/// Documented through reverse engineering
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u64)]
@@ -74,7 +74,7 @@ impl From<u64> for SyscallNumber {
     }
 }
 
-/// Risultato di una syscall
+/// Result of a syscall
 #[derive(Debug)]
 pub enum SyscallResult {
     Success(u64),
@@ -86,21 +86,21 @@ impl SyscallResult {
     pub fn err(errno: i64) -> Self { Self::Error(errno) }
 }
 
-/// Kernel HLE - gestisce tutte le syscall
+/// Kernel HLE - dispatches every syscall
 pub struct Kernel {
     memory: Arc<MemorySystem>,
     cpu: Arc<RwLock<Cpu>>,
     
-    /// Processi attivi
+    /// Active processes
     processes: RwLock<HashMap<u32, Process>>,
     
-    /// Thread attivi
+    /// Active threads
     threads: RwLock<HashMap<u32, Thread>>,
     
-    /// File descriptor table (VFS virtuale)
+    /// File descriptor table (virtual file system)
     file_descriptors: RwLock<file_system::FdTable>,
     
-    /// Contatori per PID/TID
+    /// PID/TID counters
     next_pid: RwLock<u32>,
     next_tid: RwLock<u32>,
 }
@@ -123,7 +123,7 @@ impl Kernel {
         })
     }
 
-    /// Gestisce una syscall
+    /// Handles a syscall
     pub fn handle_syscall(&self, num: u64, args: &[u64; 6]) -> SyscallResult {
         let syscall = SyscallNumber::from(num);
         debug!("Syscall: {:?} ({}) args={:?}", syscall, num, args);
@@ -142,11 +142,11 @@ impl Kernel {
             SyscallNumber::Mprotect => self.sys_mprotect(args[0], args[1], args[2] as i32),
             SyscallNumber::ThrSelf => self.sys_thr_self(),
             SyscallNumber::Unknown => {
-                warn!("Syscall non implementata: {}", num);
+                warn!("Syscall not implemented: {}", num);
                 SyscallResult::err(-38) // ENOSYS
             }
             _ => {
-                warn!("Syscall {:?} non ancora implementata", syscall);
+                warn!("Syscall {:?} is not implemented yet", syscall);
                 SyscallResult::err(-38)
             }
         }
@@ -190,7 +190,7 @@ impl Kernel {
     }
 
     fn sys_open(&self, path_addr: u64, flags: i32, mode: u32) -> SyscallResult {
-        // Leggi stringa path dalla memoria virtuale
+        // Read a path string from virtual memory
         let path = match self.read_cstring(path_addr) {
             Ok(p) => p,
             Err(_) => return SyscallResult::err(-14),
@@ -240,16 +240,16 @@ impl Kernel {
     }
 
     fn sys_mprotect(&self, _addr: u64, _len: u64, _prot: i32) -> SyscallResult {
-        // TODO: aggiorna protezioni nella MemoryRegion
+        // TODO: update the protections of the MemoryRegion
         SyscallResult::ok(0)
     }
 
     fn sys_thr_self(&self) -> SyscallResult {
-        // Ritorna TID del thread corrente
+        // Return the TID of the current thread
         SyscallResult::ok(1) // Thread principale
     }
 
-    /// Leggi stringa C dalla memoria virtuale
+    /// Reads a C string from virtual memory
     fn read_cstring(&self, addr: u64) -> Result<String> {
         let mut result = Vec::new();
         let mut current = addr;
@@ -261,7 +261,7 @@ impl Kernel {
             current += 1;
             
             if result.len() > 4096 {
-                anyhow::bail!("Stringa troppo lunga");
+                anyhow::bail!("String is too long");
             }
         }
         

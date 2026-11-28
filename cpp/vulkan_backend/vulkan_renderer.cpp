@@ -1,2 +1,2 @@
 // Vulkan backend C++ implementation
-// File vuoto per struttura progetto
+// Placeholder, keeps the project layout stable

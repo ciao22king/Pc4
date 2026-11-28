@@ -136,11 +136,14 @@ jobs:
 
             ## What works in 0.1.0
 
-            Homebrew ELF and SELF, decrypted PKG extraction, the HLE kernel, the
-            interpreter, the library and loading-screen preload, and the desktop
-            library UI. The GPU side speaks Vulkan and falls back to a Null backend
-            where no driver is found, so on macOS the window runs and the guest
-            does not render. No Sony firmware, BIOS or game data is included or
-            required.
+            The desktop library, the loaders (homebrew ELF, SELF, decrypted PKG,
+            or a folder with the boot file), the HLE kernel, the interpreter, the
+            loading-screen preload and the settings UI all work. The Vulkan
+            backend is still a stub, so no game draws frames yet on any platform;
+            this release is the shell to build the rest on. No Sony firmware, BIOS
+            or game data is included or required.
+
+            The macOS image is a universal binary, ad-hoc signed. The Linux
+            AppImage is built on Ubuntu 22.04 and needs glibc 2.35 or newer.
 
             Verify the downloads against `SHA256SUMS.txt`.

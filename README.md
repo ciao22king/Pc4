@@ -51,6 +51,36 @@ Legal basis:
 | 17 U.S.C. § 107 | Fair use for reverse engineering |
 | EU Directive 2009/24/EC | Decompilation for interoperability is lawful in the EU |
 
+## Downloads
+
+Every `v*` tag builds the three packages on their own runners and attaches them
+to the [release](https://github.com/ciao22king/Pc4/releases):
+
+| Platform | File | How to run |
+|---|---|---|
+| Linux x86-64 | `Pc4-<version>-x86_64.AppImage` | `chmod +x` it, then run it. No install step, no root. |
+| Windows 10/11 x64 | `Pc4-<version>-windows-x64.exe` | Double-click it. The C runtime is linked in, so there is nothing to install. |
+| macOS 11+ | `Pc4-<version>-macos-universal.dmg` | Open the image, drag Pc4 to Applications. Universal: Intel and Apple silicon. |
+
+The binaries are not signed with a paid certificate. Windows SmartScreen asks
+for "More info" then "Run anyway"; on macOS the ad-hoc signature means the first
+launch needs a right-click then Open, or
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Pc4.app
+```
+
+`SHA256SUMS.txt` sits next to the packages. The macOS disk image contains a
+universal binary (`lipo` of the arm64 and x86_64 builds); the AppImage is built
+on Ubuntu 22.04 so it runs on anything with glibc 2.35 or newer.
+
+The same three commands the workflow runs also work by hand:
+
+```sh
+bash packaging/linux/appimage.sh    # dist/Pc4-<version>-<arch>.AppImage
+bash packaging/macos/dmg.sh         # dist/Pc4-<version>-macos-universal.dmg, on a Mac
+```
+
 ## Build
 
 Requirements:
@@ -362,6 +392,11 @@ Pc4/
 ├── install.ps1                   Installer for Windows
 └── LEGAL.md                      Legal compliance
 ```
+
+Be clear about where this stands: **0.1.0 does not draw a game yet.** The
+window, the library, the loaders, the kernel calls and the preload work; the
+Vulkan backend is still a stub, so the guest runs but nothing reaches the
+screen. The packages above are the same code, built for each platform.
 
 ## Implementation status
 

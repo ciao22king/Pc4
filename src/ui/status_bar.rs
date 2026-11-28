@@ -89,13 +89,7 @@ impl StatusBar {
                         );
                         ui.add_space(Spacing::MD);
 
-                        let fps_color = if app.fps >= 55.0 {
-                            Palette::SUCCESS
-                        } else if app.fps >= 30.0 {
-                            Palette::WARNING
-                        } else {
-                            Palette::ERROR
-                        };
+                        let color = fps_color(app.emu_state, app.fps);
                         ui.label(
                             egui::RichText::new(format!("{:.1} ms", app.frame_time_ms))
                                 .color(Palette::TEXT_MUTED)
@@ -104,11 +98,7 @@ impl StatusBar {
                         ui.add_space(Spacing::MD);
                         ui.label(
                             egui::RichText::new(format!("{:.0} fps", app.fps))
-                                .color(if app.fps >= 0.5 {
-                                    fps_color
-                                } else {
-                                    Palette::TEXT_MUTED
-                                })
+                                .color(color)
                                 .size(FontSize::SMALL),
                         );
                     });
@@ -117,9 +107,39 @@ impl StatusBar {
     }
 }
 
+/// Frame counter colour. Idle keeps it muted: an idle window repaints on input
+/// only, so its frame rate says nothing about emulation speed.
+fn fps_color(state: EmuState, fps: f64) -> egui::Color32 {
+    if state != EmuState::Running {
+        return Palette::TEXT_MUTED;
+    }
+    if fps >= 55.0 {
+        Palette::SUCCESS
+    } else if fps >= 30.0 {
+        Palette::WARNING
+    } else {
+        Palette::ERROR
+    }
+}
+
 #[derive(PartialEq, Clone, Copy)]
 pub enum EmuState {
     Idle,
     Running,
     Paused,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frame_counter_only_warns_while_running() {
+        assert_eq!(fps_color(EmuState::Idle, 20.0), Palette::TEXT_MUTED);
+        assert_eq!(fps_color(EmuState::Paused, 12.0), Palette::TEXT_MUTED);
+        assert_eq!(fps_color(EmuState::Running, 60.0), Palette::SUCCESS);
+        assert_eq!(fps_color(EmuState::Running, 55.0), Palette::SUCCESS);
+        assert_eq!(fps_color(EmuState::Running, 42.0), Palette::WARNING);
+        assert_eq!(fps_color(EmuState::Running, 29.9), Palette::ERROR);
+    }
 }

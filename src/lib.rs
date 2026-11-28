@@ -16,6 +16,7 @@ pub mod audio;
 pub mod input;
 pub mod loader;
 pub mod hle;
+pub mod perf;
 pub mod utils;
 pub mod ui;
 
@@ -25,6 +26,7 @@ use tracing::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+use perf::{PerformanceManager, PerformanceSettings};
 use cpu::Cpu;
 use gpu::Gpu;
 use memory::MemorySystem;
@@ -54,6 +56,10 @@ pub struct EmulatorConfig {
     pub enable_jit: bool,
     pub cpu_threads: usize,
     pub shader_cache_path: PathBuf,
+    /// Render scale, upscaling filter and frame target.
+    pub performance: PerformanceSettings,
+    /// Size of the window the frames are presented into.
+    pub output_size: (u32, u32),
 }
 
 impl Default for EmulatorConfig {
@@ -65,6 +71,8 @@ impl Default for EmulatorConfig {
             enable_jit: true,
             cpu_threads: 4,
             shader_cache_path: PathBuf::from("cache/shaders"),
+            performance: PerformanceSettings::default(),
+            output_size: (1920, 1080),
         }
     }
 }
@@ -91,12 +99,15 @@ pub struct Emulator {
     kernel: Arc<Kernel>,
     audio: Arc<AudioSystem>,
     input: Arc<InputSystem>,
+
+    /// Hardware profile plus the resolved rendering plan.
+    performance: PerformanceManager,
 }
 
 impl Emulator {
     /// Creates a new emulator
     pub fn new(config: EmulatorConfig) -> Result<Self> {
-        info!("🔧 Inizializzazione Pc4...");
+        info!("Initialising Pc4");
         
         // Allocate the PS4 user address space (8 GB)
         // The PS4 shares 8 GB of GDDR5 between CPU and GPU
@@ -112,12 +123,18 @@ impl Emulator {
             Arc::clone(&memory),
         )?));
 
+        // Resolution planning happens before the GPU starts so the renderer is
+        // configured for the size the plan chose.
+        let performance = PerformanceManager::new(config.output_size, config.performance.clone());
+        log_plan(&performance);
+
         // GPU: AMD GCN (Radeon HD 7850 based)
         // Shaders are translated from GCN bytecode to SPIR-V/Vulkan
         let gpu = Arc::new(RwLock::new(Gpu::new(
             config.video_backend,
             config.shader_cache_path.clone(),
             Arc::clone(&memory),
+            performance.plan().clone(),
         )?));
 
         // Kernel: Orbis OS syscall HLE
@@ -144,7 +161,23 @@ impl Emulator {
             kernel,
             audio,
             input,
+            performance,
         })
+    }
+
+    /// Hardware profile and rendering plan in use.
+    pub fn performance(&self) -> &PerformanceManager {
+        &self.performance
+    }
+
+    /// Applies new performance settings, resizing the render target to match.
+    pub fn set_performance(&mut self, settings: PerformanceSettings) -> Result<()> {
+        self.performance.set_settings(settings);
+        self.gpu
+            .write()
+            .configure_performance(self.performance.plan().clone())?;
+        log_plan(&self.performance);
+        Ok(())
     }
 
     /// Starts the emulator
@@ -175,23 +208,44 @@ impl Emulator {
 
     /// Main emulator loop
     fn main_loop(&mut self) -> Result<()> {
-        info!("▶️  Avvio loop principale...");
+        info!("Main loop started");
         
         loop {
             let state = *self.state.read();
             match state {
                 EmulatorState::Running => {
+                    let frame_start = std::time::Instant::now();
+
                     // Run CPU cycles
                     self.cpu.write().step(1000)?;
-                    
+
                     // Update the GPU (rendering)
                     if self.gpu.read().needs_present() {
                         self.gpu.write().present()?;
                     }
-                    
+
                     // Process input
                     if self.input.poll_quit() {
                         break;
+                    }
+
+                    let frame_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
+                    if let Some(settings) = self.performance.observe_frame(frame_ms) {
+                        info!(
+                            "Dynamic resolution: render scale now {:.0}%",
+                            settings.render_scale * 100.0
+                        );
+                        let plan = self.performance.plan().clone();
+                        self.gpu.write().configure_performance(plan)?;
+                    }
+
+                    // Pace the loop to the frame budget instead of spinning.
+                    let spent = frame_start.elapsed().as_secs_f32() * 1000.0;
+                    let budget = self.performance.frame_budget_ms();
+                    if budget > spent {
+                        std::thread::sleep(std::time::Duration::from_secs_f32(
+                            (budget - spent) / 1000.0,
+                        ));
                     }
                 }
                 EmulatorState::Paused => {
@@ -222,5 +276,25 @@ impl Emulator {
 
     pub fn state(&self) -> EmulatorState {
         *self.state.read()
+    }
+}
+
+fn log_plan(performance: &PerformanceManager) {
+    let plan = performance.plan();
+
+    info!("Host: {}", performance.profile().summary());
+    info!(
+        "Rendering plan: {} ({}, target {})",
+        plan.describe(),
+        plan.tier.label(),
+        if plan.settings.target_fps == 0 {
+            "unlimited".to_string()
+        } else {
+            format!("{} fps", plan.settings.target_fps)
+        }
+    );
+
+    for note in &plan.notes {
+        info!("  {note}");
     }
 }

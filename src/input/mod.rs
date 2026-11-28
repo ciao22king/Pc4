@@ -9,7 +9,7 @@ pub struct InputSystem {
 
 impl InputSystem {
     pub fn new() -> Result<Self> {
-        info!("🎮 Input: inizializzazione...");
+        info!("Input: initialising");
         Ok(Self { quit_requested: false })
     }
 

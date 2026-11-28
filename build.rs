@@ -18,8 +18,9 @@ fn main() {
         .file("cpp/audio_backend/snd_formats.cpp")
         .compile("pc4_backend");
 
-    // Linking Vulkan
-    println!("cargo:rustc-link-lib=vulkan");
+    // The C++ backend does not call the Vulkan API yet, so the loader is not
+    // linked. Add `cargo:rustc-link-lib=vulkan` back together with the first
+    // real backend call, and only when the loader is actually required.
     
     // Rebuild when the C++ sources change
     println!("cargo:rerun-if-changed=cpp/");

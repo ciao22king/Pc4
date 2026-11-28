@@ -139,7 +139,7 @@ impl GameLoader {
             }
         }
         
-        info!("✅ ELF caricato. Entry point: {:#x}", entry);
+        info!("ELF loaded. Entry point: {:#x}", entry);
         Ok(entry)
     }
 

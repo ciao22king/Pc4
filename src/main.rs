@@ -14,6 +14,7 @@ use tracing_subscriber::EnvFilter;
 mod cli;
 
 use pc4_core::{
+    perf::{HardwareProfile, PerformancePlan, PerformanceSettings, Tier},
     ui::Pc4App,
     utils::log::{push_log, LogLevel},
     Emulator, EmulatorConfig,
@@ -30,16 +31,35 @@ fn main() -> Result<()> {
 
     let args = cli::parse_args();
 
+    let profile = HardwareProfile::detect();
+
+    // Entry-level hardware gets a lower render scale out of the box; stronger
+    // machines start at native resolution.
+    let mut performance = match profile.tier() {
+        Tier::Entry => PerformancePlan::recommend(&profile, 60),
+        _ => PerformanceSettings::default(),
+    };
+    if let Some(scale) = args.render_scale {
+        performance.render_scale = scale.clamp(0.5, 1.0);
+    }
+
     let config = EmulatorConfig {
         game_path: args.game_path.clone(),
         video_backend: args.backend,
         fullscreen: args.fullscreen,
         enable_jit: args.jit,
-        cpu_threads: args.threads.unwrap_or_else(|| (num_cpus::get() / 2).max(1)),
+        cpu_threads: args.threads.unwrap_or_else(|| profile.recommended_threads()),
         shader_cache_path: default_cache_dir().join("shaders"),
+        performance,
+        output_size: (1920, 1080),
     };
 
     validate_legal_requirements(&config)?;
+
+    if args.print_plan {
+        print_plan(&config);
+        return Ok(());
+    }
 
     push_log(
         LogLevel::Info,
@@ -75,6 +95,36 @@ fn main() -> Result<()> {
     .map_err(|e| anyhow::anyhow!("Failed to launch GUI: {}", e))?;
 
     Ok(())
+}
+
+/// Prints the hardware report and the rendering plan, then exits.
+fn print_plan(config: &EmulatorConfig) {
+    let plan = PerformancePlan::resolve(
+        &HardwareProfile::detect(),
+        config.output_size,
+        &config.performance,
+    );
+
+    println!("Pc4 performance report");
+    println!("  host       {}", HardwareProfile::detect().summary());
+    println!("  tier       {}", plan.tier.label());
+    println!("  render     {}", plan.describe());
+    println!("  target     {}", if config.performance.target_fps == 0 {
+        "unlimited".to_string()
+    } else {
+        format!("{} fps ({:.1} ms per frame)", plan.settings.target_fps, plan.frame_budget_ms())
+    });
+    println!("  sharpness  {:.0}%", plan.settings.sharpness * 100.0);
+    println!(
+        "  dynamic    {}",
+        if plan.settings.dynamic_resolution { "on" } else { "off" }
+    );
+    println!("  threads    {}", config.cpu_threads);
+    println!("  DLSS       {}", plan.dlss.short());
+
+    for note in &plan.notes {
+        println!("  note       {note}");
+    }
 }
 
 fn default_cache_dir() -> PathBuf {

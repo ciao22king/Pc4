@@ -116,7 +116,7 @@ impl FdTable {
         
         // Translate the PS4 path
         let local_path = self.translate_path(path)
-            .ok_or_else(|| anyhow::anyhow!("Path non trovato: {}", path))?;
+            .ok_or_else(|| anyhow::anyhow!("Path not found: {}", path))?;
         
         // Open the real file
         let write_mode = (flags & 0x1) != 0 || (flags & 0x2) != 0;
@@ -125,7 +125,7 @@ impl FdTable {
             .read(true)
             .write(write_mode)
             .open(&local_path)
-            .map_err(|e| anyhow::anyhow!("Errore apertura {:?}: {}", local_path, e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to open {:?}: {}", local_path, e))?;
         
         let fd = self.next_fd;
         self.next_fd += 1;
@@ -171,7 +171,7 @@ impl FdTable {
         use std::io::Read;
         
         let vfd = self.fds.get(&fd)
-            .ok_or_else(|| anyhow::anyhow!("FD non valido: {}", fd))?;
+            .ok_or_else(|| anyhow::anyhow!("Invalid file descriptor: {}", fd))?;
         
         match &vfd.kind {
             FdKind::RealFile(file) => {
@@ -207,7 +207,7 @@ impl FdTable {
         use std::io::Write;
         
         let vfd = self.fds.get(&fd)
-            .ok_or_else(|| anyhow::anyhow!("FD non valido: {}", fd))?;
+            .ok_or_else(|| anyhow::anyhow!("Invalid file descriptor: {}", fd))?;
         
         match &vfd.kind {
             FdKind::VirtualDevice(VirtualDevice::Stdout) => {
@@ -229,7 +229,7 @@ impl FdTable {
             return Ok(()); // Non chiudere stdin/stdout/stderr
         }
         self.fds.remove(&fd)
-            .ok_or_else(|| anyhow::anyhow!("FD non valido: {}", fd))?;
+            .ok_or_else(|| anyhow::anyhow!("Invalid file descriptor: {}", fd))?;
         Ok(())
     }
 }

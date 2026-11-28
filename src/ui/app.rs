@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use parking_lot::RwLock;
 
+use crate::perf::{self, HardwareProfile, PerformanceSettings};
 use crate::ui::{
     about::AboutWindow,
     icons::{self, Icon},
@@ -14,7 +15,7 @@ use crate::ui::{
     log_panel::LogPanel,
     menu_bar::{MenuBar, ViewMode},
     properties::PropertiesWindow,
-    settings::{CpuMode, GpuBackendSetting, ResolutionScale, SettingsWindow},
+    settings::{CpuMode, GpuBackendSetting, SettingsWindow},
     status_bar::{EmuState, StatusBar},
     theme,
     theme::Spacing,
@@ -35,7 +36,12 @@ pub struct EmulatorSettings {
     pub jit_block_link:       bool,
     pub jit_recompile_on_ctx: bool,
     pub gpu_backend:          GpuBackendSetting,
-    pub resolution:           ResolutionScale,
+    pub render_scale:         f32,
+    pub upscale_filter:       perf::Filter,
+    pub sharpness:            f32,
+    pub target_fps:           u32,
+    pub dynamic_resolution:   bool,
+    pub compatibility_mode:   bool,
     pub vsync:                bool,
     pub fxaa:                 bool,
     pub aniso_filter:         bool,
@@ -57,6 +63,30 @@ pub struct EmulatorSettings {
     pub skip_bios:            bool,
 }
 
+impl EmulatorSettings {
+    /// Projection of the graphics settings onto the performance layer.
+    pub fn performance(&self) -> PerformanceSettings {
+        PerformanceSettings {
+            render_scale: self.render_scale,
+            filter: self.upscale_filter,
+            sharpness: self.sharpness,
+            target_fps: self.target_fps,
+            dynamic_resolution: self.dynamic_resolution,
+            compatibility_mode: self.compatibility_mode,
+        }
+    }
+
+    /// Writes a plan back into the persisted settings.
+    pub fn set_performance(&mut self, settings: &PerformanceSettings) {
+        self.render_scale = settings.render_scale;
+        self.upscale_filter = settings.filter;
+        self.sharpness = settings.sharpness;
+        self.target_fps = settings.target_fps;
+        self.dynamic_resolution = settings.dynamic_resolution;
+        self.compatibility_mode = settings.compatibility_mode;
+    }
+}
+
 impl Default for EmulatorSettings {
     fn default() -> Self {
         Self {
@@ -71,7 +101,12 @@ impl Default for EmulatorSettings {
             jit_block_link:       true,
             jit_recompile_on_ctx: false,
             gpu_backend:          GpuBackendSetting::Vulkan,
-            resolution:           ResolutionScale::Native,
+            render_scale:         1.0,
+            upscale_filter:       perf::Filter::CatmullRom,
+            sharpness:            0.3,
+            target_fps:           60,
+            dynamic_resolution:   true,
+            compatibility_mode:   false,
             vsync:                true,
             fxaa:                 true,
             aniso_filter:         true,
@@ -134,6 +169,8 @@ pub struct Pc4App {
     pub shaders_compiled:   u32,
 
     pub settings:           EmulatorSettings,
+    /// Detected once at startup; the settings window reads it for its summary.
+    pub profile:            HardwareProfile,
     pub central_rect:       egui::Rect,
     settings_win:           SettingsWindow,
 
@@ -170,6 +207,7 @@ impl Default for Pc4App {
             frame_time_ms:      0.0,
             shaders_compiled:   0,
             settings:           EmulatorSettings::default(),
+            profile:            HardwareProfile::detect(),
             central_rect:       egui::Rect::NOTHING,
             settings_win:       SettingsWindow::default(),
             active_emulator:    None,
@@ -318,6 +356,8 @@ impl Pc4App {
             enable_jit: self.settings.cpu_mode == CpuMode::Jit,
             cpu_threads: self.settings.cpu_threads as usize,
             shader_cache_path: PathBuf::from(&self.settings.shader_cache_path),
+            performance: self.settings.performance(),
+            output_size: perf::DEFAULT_OUTPUT,
         };
 
         match Emulator::new(cfg) {
@@ -510,7 +550,8 @@ impl App for Pc4App {
 
         if self.show_settings {
             let mut open = self.show_settings;
-            self.settings_win.show(ctx, &mut open, &mut self.settings);
+            self.settings_win
+                .show(ctx, &mut open, &mut self.settings, &self.profile);
             self.show_settings = open;
         }
 

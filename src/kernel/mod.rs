@@ -110,7 +110,7 @@ impl Kernel {
         memory: Arc<MemorySystem>,
         cpu: Arc<RwLock<Cpu>>,
     ) -> Result<Self> {
-        info!("🐧 Kernel HLE: inizializzazione Orbis OS emulation");
+        info!("Kernel HLE: Orbis OS emulation initialised");
         
         Ok(Self {
             memory,
@@ -155,7 +155,7 @@ impl Kernel {
     // --- Implementazioni Syscall ---
 
     fn sys_exit(&self, code: i32) -> SyscallResult {
-        info!("Processo terminato con codice: {}", code);
+        info!("Process exited with code: {}", code);
         std::process::exit(code);
     }
 
@@ -164,7 +164,7 @@ impl Kernel {
         match fds.read(fd, len) {
             Ok(data) => {
                 if let Err(e) = self.memory.write_bytes(buf_addr, &data) {
-                    error!("sys_read: errore scrittura in memoria: {}", e);
+                    error!("sys_read: failed to write to guest memory: {}", e);
                     return SyscallResult::err(-14); // EFAULT
                 }
                 SyscallResult::ok(data.len() as u64)

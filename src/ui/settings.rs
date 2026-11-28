@@ -5,6 +5,7 @@ use egui::{Align2, Color32, Context, FontId, Rect, Response, ScrollArea, Sense, 
 use super::app::EmulatorSettings;
 use super::icons::{self, Icon, BtnKind};
 use super::theme::{mix, FontSize, Palette, Radii, Spacing};
+use crate::perf::{self, Filter, HardwareProfile, PerformancePlan};
 
 #[derive(PartialEq, Clone, Copy)]
 enum SettingsTab {
@@ -66,11 +67,18 @@ impl Default for SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn show(&mut self, ctx: &Context, open: &mut bool, settings: &mut EmulatorSettings) {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        open: &mut bool,
+        settings: &mut EmulatorSettings,
+        profile: &HardwareProfile,
+    ) {
         let mut close_clicked = false;
 
         Window::new("Settings")
             .open(open)
+            .collapsible(false)
             .resizable(true)
             .min_size([732.0, 520.0])
             .fixed_size([732.0, 520.0])
@@ -102,8 +110,9 @@ impl SettingsWindow {
 
                     ui.add_space(Spacing::MD);
 
+                    let content_width = (ui.available_width() - Spacing::MD).max(320.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(508.0, BODY_H),
+                        Vec2::new(content_width, BODY_H),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ScrollArea::vertical()
@@ -111,11 +120,11 @@ impl SettingsWindow {
                                 .max_height(BODY_H)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    ui.set_width(492.0);
+                                    ui.set_width(ui.available_width());
                                     match self.tab {
                                         SettingsTab::General => tab_general(ui, settings),
                                         SettingsTab::Cpu => tab_cpu(ui, settings),
-                                        SettingsTab::Gpu => tab_gpu(ui, settings),
+                                        SettingsTab::Gpu => tab_gpu(ui, settings, profile),
                                         SettingsTab::Audio => tab_audio(ui, settings),
                                         SettingsTab::Input => tab_input(ui, settings),
                                         SettingsTab::Paths => tab_paths(ui, settings),
@@ -239,7 +248,7 @@ fn tab_cpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
     );
 }
 
-fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
+fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings, profile: &HardwareProfile) {
     section(ui, "Renderer");
 
     radio_row(
@@ -257,18 +266,113 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
         "Fallback for drivers without Vulkan support.",
     );
 
-    section(ui, "Output");
+    section(ui, "Performance");
 
-    row(ui, "Internal resolution", None, |ui| {
-        egui::ComboBox::from_id_salt("resolution")
-            .selected_text(settings.resolution.label())
+    let plan = PerformancePlan::resolve(profile, perf::DEFAULT_OUTPUT, &settings.performance());
+    plan_summary(ui, profile, &plan);
+
+    ui.add_space(Spacing::SM);
+    if icons::button(ui, Some(Icon::Activity), "Recommend for this PC", BtnKind::Ghost, true)
+        .on_hover_text("Fills the settings below from the detected hardware")
+        .clicked()
+    {
+        let recommended = PerformancePlan::recommend(profile, settings.target_fps);
+        settings.set_performance(&recommended);
+    }
+
+    ui.add_space(Spacing::XS);
+
+    row(ui, "Upscaler", None, |ui| {
+        egui::ComboBox::from_id_salt("upscale_filter")
+            .selected_text(settings.upscale_filter.label())
             .width(190.0)
             .show_ui(ui, |ui| {
-                for scale in ResolutionScale::ALL {
-                    ui.selectable_value(&mut settings.resolution, scale, scale.label());
+                for filter in Filter::ALL {
+                    ui.selectable_value(&mut settings.upscale_filter, filter, filter.label());
                 }
             });
     });
+
+    row(ui, "DLSS", Some(plan.dlss.short()), |ui| {
+        let (text, color) = if plan.dlss.usable {
+            ("Ready", Palette::TEXT_ACCENT)
+        } else {
+            ("Unavailable", Palette::TEXT_DISABLED)
+        };
+        ui.label(
+            egui::RichText::new(text)
+                .size(FontSize::TINY)
+                .strong()
+                .color(color),
+        )
+        .on_hover_text(&plan.dlss.note);
+    });
+
+    row(ui, "Render scale", None, |ui| {
+        let (width, height) = perf::scaled_size(perf::DEFAULT_OUTPUT, settings.render_scale);
+        ui.label(
+            egui::RichText::new(format!("{width}x{height}"))
+                .monospace()
+                .size(FontSize::TINY)
+                .color(Palette::TEXT_MUTED),
+        );
+        ui.add_space(Spacing::SM);
+        ui.label(
+            egui::RichText::new(format!("{:.0}%", settings.render_scale * 100.0))
+                .size(FontSize::SMALL)
+                .strong()
+                .color(Palette::TEXT_PRIMARY),
+        );
+        ui.add_space(Spacing::SM);
+        ui.spacing_mut().slider_width = 118.0;
+        ui.add(
+            egui::Slider::new(&mut settings.render_scale, 0.5..=1.0)
+                .show_value(false)
+                .step_by(0.01),
+        );
+    });
+
+    row(ui, "Sharpness", None, |ui| {
+        ui.label(
+            egui::RichText::new(format!("{:.0}%", settings.sharpness * 100.0))
+                .size(FontSize::SMALL)
+                .strong()
+                .color(Palette::TEXT_PRIMARY),
+        );
+        ui.add_space(Spacing::SM);
+        ui.spacing_mut().slider_width = 150.0;
+        ui.add(
+            egui::Slider::new(&mut settings.sharpness, 0.0..=1.0)
+                .show_value(false)
+                .step_by(0.01),
+        );
+    });
+
+    row(ui, "Frame target", None, |ui| {
+        egui::ComboBox::from_id_salt("target_fps")
+            .selected_text(target_label(settings.target_fps))
+            .width(190.0)
+            .show_ui(ui, |ui| {
+                for value in [30u32, 60, 120, 0] {
+                    ui.selectable_value(&mut settings.target_fps, value, target_label(value));
+                }
+            });
+    });
+
+    toggle_row(
+        ui,
+        "Dynamic resolution",
+        Some("Drops the render scale when frames run late"),
+        &mut settings.dynamic_resolution,
+    );
+    toggle_row(
+        ui,
+        "Compatibility mode",
+        Some("Caps the scale at 75% and uses the cheapest filter"),
+        &mut settings.compatibility_mode,
+    );
+
+    section(ui, "Output");
 
     toggle_row(ui, "VSync", None, &mut settings.vsync);
     toggle_row(ui, "FXAA", Some("Post-process anti-aliasing"), &mut settings.fxaa);
@@ -294,6 +398,62 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
         );
         icons::icon_button(ui, Icon::Folder, false, "Browse");
     });
+}
+
+/// Hardware summary and the plan that the settings above produce right now.
+fn plan_summary(ui: &mut Ui, profile: &HardwareProfile, plan: &PerformancePlan) {
+    egui::Frame::none()
+        .fill(Palette::BG_DARK)
+        .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER_SUBTLE))
+        .rounding(Radii::MD)
+        .inner_margin(egui::Margin::same(Spacing::SM))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(profile.tier().label().to_uppercase())
+                        .size(FontSize::TINY)
+                        .strong()
+                        .color(Palette::ACCENT),
+                );
+                ui.label(
+                    egui::RichText::new(profile.summary())
+                        .size(FontSize::TINY)
+                        .color(Palette::TEXT_MUTED),
+                );
+            });
+
+            ui.add_space(3.0);
+            ui.label(
+                egui::RichText::new(plan.describe())
+                    .size(FontSize::SMALL)
+                    .color(Palette::TEXT_PRIMARY),
+            );
+
+            ui.add_space(3.0);
+            let dlss_color = if plan.dlss.usable {
+                Palette::TEXT_ACCENT
+            } else {
+                Palette::TEXT_SECONDARY
+            };
+            ui.label(
+                egui::RichText::new(format!("DLSS: {}", plan.dlss.short()))
+                    .size(FontSize::TINY)
+                    .color(dlss_color),
+            )
+            .on_hover_text(&plan.dlss.note);
+        });
+}
+
+fn target_label(value: u32) -> &'static str {
+    match value {
+        30 => "30 fps",
+        60 => "60 fps",
+        120 => "120 fps",
+        0 => "Unlimited",
+        _ => "Custom",
+    }
 }
 
 fn tab_audio(ui: &mut Ui, settings: &mut EmulatorSettings) {
@@ -652,24 +812,4 @@ pub enum GpuBackendSetting {
     OpenGl,
 }
 
-#[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub enum ResolutionScale {
-    Native,
-    X2,
-    X4,
-    X8,
-}
-
-impl ResolutionScale {
-    const ALL: [Self; 4] = [Self::Native, Self::X2, Self::X4, Self::X8];
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Native => "Native (1920x1080)",
-            Self::X2 => "2x (3840x2160)",
-            Self::X4 => "4x supersampling",
-            Self::X8 => "8x supersampling",
-        }
-    }
-}
 

@@ -17,7 +17,7 @@ pub struct VulkanBackend {
 
 impl VulkanBackend {
     pub fn new(shader_cache_path: PathBuf) -> Result<Self> {
-        info!("Vulkan: inizializzazione...");
+        info!("Vulkan: initialising");
         
         // Create the shader cache directory
         if !shader_cache_path.exists() {
@@ -30,7 +30,7 @@ impl VulkanBackend {
         // 3. vkCreateSwapchainKHR
         // 4. Command pools, render passes, etc.
         
-        info!("✅ Vulkan backend inizializzato (stub)");
+        info!("Vulkan backend initialised (stub)");
         
         Ok(Self {
             shader_cache_path,

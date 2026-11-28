@@ -12,13 +12,13 @@ pub struct AudioSystem {
 
 impl AudioSystem {
     pub fn new() -> Result<Self> {
-        info!("🔊 Audio: inizializzazione...");
+        info!("Audio: initialising");
         
         // TODO: initialise cpal for audio output
         // let host = cpal::default_host();
         // let device = host.default_output_device()?;
         
-        info!("✅ Audio inizializzato (48000 Hz, stereo)");
+        info!("Audio initialised (48000 Hz, stereo)");
         
         Ok(Self {
             initialized: true,

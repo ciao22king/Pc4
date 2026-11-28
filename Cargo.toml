@@ -38,7 +38,6 @@ anyhow = "1"
 bitflags = "2"
 parking_lot = "0.12"      # Faster Mutex/RwLock
 rayon = "1"               # Parallel iterators
-num_cpus = "1"
 
 # JIT compilation
 inkwell = { version = "0.4", features = ["llvm17-0"], optional = true }

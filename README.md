@@ -86,13 +86,15 @@ RUST_LOG=debug ./target/debug/pc4 --no-jit game.elf
 Command line options:
 
 ```
--f, --fullscreen   Start in fullscreen
-    --no-jit       Use the software interpreter instead of the LLVM JIT
-    --nogui        Run without the GUI (headless CLI mode)
-    --opengl       Use the OpenGL backend
-    --null-gpu     Use the null GPU backend (testing)
-    --threads <N>  Number of CPU threads
--h, --help         Show help
+-f, --fullscreen     Start in fullscreen
+    --no-jit         Use the software interpreter instead of the LLVM JIT
+    --nogui          Run without the GUI (headless CLI mode)
+    --opengl         Use the OpenGL backend
+    --null-gpu       Use the null GPU backend (testing)
+    --threads <N>    Number of CPU threads (default: physical cores, max 8)
+    --render-scale <S> Render scale from 0.5 to 1.0 (default 1.0)
+    --print-plan     Print detected hardware and the rendering plan, then exit
+-h, --help           Show help
 ```
 
 Installer scripts are provided for Linux and macOS (`install.sh`) and for Windows
@@ -123,6 +125,66 @@ Keyboard shortcuts:
 | F11 | Toggle fullscreen |
 | F12 | Screenshot |
 
+## Performance
+
+Pc4 renders at a fraction of the display resolution and scales the frame up
+before presenting it. The render scale is what buys frame rate; the filter and
+the sharpening pass decide how much image quality survives it.
+
+```
+$ pc4 --print-plan
+Pc4 performance report
+  host       8 cores / 16 threads, 32 GB RAM, AMD (amdgpu), 16 GB VRAM
+  tier       Mainstream
+  render     1496x842 -> 1920x1080 (78%), Catmull-Rom
+  target     60 fps (16.7 ms per frame)
+  sharpness  30%
+  dynamic    on
+  threads    8
+  DLSS       needs an NVIDIA GPU
+```
+
+Defaults follow the detected hardware:
+
+| Tier | Condition | Render scale | Filter | Frame target |
+|---|---|---|---|---|
+| Entry | 4 physical cores or fewer, or under 8 GB of RAM | 67% | Bilinear | 30 fps |
+| Mainstream | Up to 8 cores and up to 16 GB of RAM | 78% | Catmull-Rom | 60 fps |
+| High end | More than 8 cores and more than 16 GB of RAM | 100% | Lanczos-2 | 60 fps |
+
+`pc4 --print-plan` shows the same table for the machine it runs on. The Graphics
+tab has a "Recommend for this PC" button that writes those values into the
+settings, and every control stays editable afterwards.
+
+Dynamic resolution reacts to the frame budget:
+
+- three frames in a row over the budget drop the scale by 5%;
+- ninety frames in a row under 85% of the budget raise it by 5%;
+- changes are 30 frames apart;
+- the scale never goes below 50% or above the value you configured.
+
+Compatibility mode caps the scale at 75% and forces the cheapest filter, which
+is what you want on an older laptop. All of the above lives in `src/perf/` and is
+covered by unit tests (`cargo test`).
+
+### DLSS and FSR
+
+Neither is implemented, and the interface says so instead of pretending:
+
+- DLSS is proprietary NVIDIA code. It needs the NGX runtime plus per-frame
+  depth, motion vectors and an optical-flow buffer supplied by the title. Pc4
+  does not produce those buffers yet, so the Graphics tab probes for the NGX
+  runtime, reports what it found, and keeps the option disabled.
+- FSR 2 and 3 are temporal upscalers with the same requirements: motion vectors
+  and a jittered projection matrix. The renderer has neither.
+- FSR 1 is spatial and MIT licensed, so it could be ported. The filters shipped
+  here (bilinear, Catmull-Rom, Lanczos-2, then a sharpening pass clamped to the
+  local 5-tap range) were written for this project and work today. A faithful
+  EASU/RCAS port is future work, not something this release claims.
+
+The filters run on the CPU because the Vulkan path does not produce frames yet.
+`perf::Upscaler` documents the exact behaviour the GPU path has to reproduce.
+
 ## Project layout
 
 ```
@@ -151,6 +213,11 @@ Pc4/
 │   │   ├── libscepad.rs          DualShock 4
 │   │   ├── libsceavplayer.rs     Media player
 │   │   └── libscengs.rs          NGS audio
+│   ├── perf/                     Performance layer
+│   │   ├── mod.rs                Glue: profile, settings, plan, statistics
+│   │   ├── hardware.rs           CPU, RAM and GPU detection
+│   │   ├── plan.rs               Render scale, filter choice, dynamic resolution
+│   │   └── upscale.rs            Resampling filters and sharpening
 │   ├── loader/mod.rs             ELF, SELF and PKG loader
 │   ├── audio/mod.rs              Audio output
 │   ├── input/mod.rs              Controller and keyboard input
@@ -192,6 +259,8 @@ Pc4/
 | ELF loader | Working | PT_LOAD mapping |
 | SELF loader | Partial | Inner ELF location is heuristic |
 | PKG loader | Partial | Decrypted containers only |
+| Upscaling and render scale | Working | CPU resampling with tests; the Vulkan path feeds it once frames exist |
+| DLSS / FSR | Not implemented | Needs motion vectors; availability is detected and reported |
 | Audio HLE | Stub | cpal output not wired yet |
 | DualShock 4 input | Stub | Reports as disconnected |
 | GUI | Working | Library, settings, log and status bar |

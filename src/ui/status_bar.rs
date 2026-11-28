@@ -56,6 +56,29 @@ impl StatusBar {
                                 .size(FontSize::TINY),
                         );
                         ui.add_space(Spacing::MD);
+
+                        let plan = crate::perf::PerformancePlan::resolve(
+                            &app.profile,
+                            crate::perf::DEFAULT_OUTPUT,
+                            &app.settings.performance(),
+                        );
+                        let plan_text = if plan.is_scaling() {
+                            format!(
+                                "{} · {:.0}%",
+                                plan.settings.filter.label(),
+                                plan.vertical_ratio() * 100.0
+                            )
+                        } else {
+                            "Native".to_string()
+                        };
+                        ui.label(
+                            egui::RichText::new(plan_text)
+                                .color(Palette::TEXT_MUTED)
+                                .size(FontSize::TINY),
+                        )
+                        .on_hover_text(plan.describe());
+
+                        ui.add_space(Spacing::MD);
                         ui.label(
                             egui::RichText::new(match app.settings.gpu_backend {
                                 GpuBackendSetting::Vulkan => "Vulkan",

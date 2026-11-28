@@ -90,7 +90,7 @@ impl MemorySystem {
             "main_stack",
         )?;
 
-        debug!("💾 Memoria inizializzata: {} GB", total_size / 1024 / 1024 / 1024);
+        debug!("Memory initialised: {} GB", total_size / 1024 / 1024 / 1024);
         Ok(system)
     }
 

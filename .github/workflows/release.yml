@@ -72,6 +72,10 @@ jobs:
   macos:
     name: macOS .dmg
     runs-on: macos-15
+    env:
+      # Rust defaults to 10.12 while clang uses the runner SDK; both sides must
+      # agree or the linker complains about every C++ object.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
 

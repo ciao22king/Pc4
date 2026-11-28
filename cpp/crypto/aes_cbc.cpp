@@ -7,6 +7,7 @@
 // src/crypto/mod.rs decrypts the same bytes, and the tests compare all three.
 
 #include "aes_cbc.h"
+#include "common/cpu_features.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -254,8 +255,7 @@ void cbc_decrypt_portable(const Schedule& schedule, const uint8_t iv[16],
 #if defined(PC4_X86) && (defined(__GNUC__) || defined(__clang__))
 
 bool cpu_has_aes() {
-    __builtin_cpu_init();
-    return __builtin_cpu_supports("aes") && __builtin_cpu_supports("sse4.1");
+    return pc4::cpu::has_aes_ni();
 }
 
 bool aes_ni_available() {

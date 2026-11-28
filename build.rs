@@ -3,6 +3,7 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .std("c++20")
+        .include("cpp")
         // Frame scaling: AVX2 kernels behind a runtime feature check, so the
         // binary still runs on CPUs without AVX2 (they take the scalar path).
         .file("cpp/perf/upscale_kernels.cpp")

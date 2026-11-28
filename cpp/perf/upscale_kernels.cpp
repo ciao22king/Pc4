@@ -7,6 +7,8 @@
 
 #include "upscale_kernels.h"
 
+#include "common/cpu_features.h"
+
 #include <string.h>
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
@@ -23,12 +25,7 @@
 namespace {
 
 bool cpu_has_avx2() {
-#if defined(PC4_X86) && (defined(__GNUC__) || defined(__clang__))
-    __builtin_cpu_init();
-    return __builtin_cpu_supports("avx2");
-#else
-    return false;
-#endif
+    return pc4::cpu::has_avx2();
 }
 
 bool avx2_available() {

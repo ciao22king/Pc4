@@ -100,7 +100,7 @@ impl GcnToSpirv {
                     pc += 2;
                 }
                 GcnOpcodeType::Unknown => {
-                    warn!("GCN opcode sconosciuto: {:#010x}", instr);
+                    warn!("GCN opcode unknown: {:#010x}", instr);
                     pc += 1;
                 }
                 _ => { pc += 1; }

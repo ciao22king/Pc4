@@ -14,6 +14,7 @@ pub mod memory;
 pub mod kernel;
 pub mod audio;
 pub mod input;
+pub mod crypto;
 pub mod loader;
 pub mod hle;
 pub mod perf;

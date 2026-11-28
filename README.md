@@ -18,6 +18,7 @@ See [LEGAL.md](LEGAL.md) for the full compliance notes.
 | Loader | Homebrew ELF, decrypted SELF, decrypted PKG |
 | VFS | Virtual file system; PS4 paths map to directories you own |
 | GUI | Native desktop interface built with egui/eframe |
+| Packages | Pkg entry table parsing and extraction; Self segment table; AES-CBC with AES-NI |
 
 ## What is not included
 
@@ -37,7 +38,8 @@ What the project does contain, all written from scratch:
 - an independent HLE implementation of the PS4 syscalls;
 - a GCN to SPIR-V shader compiler;
 - a virtual file system that maps PS4 paths onto local directories;
-- an ELF loader for unencrypted homebrew.
+- an ELF loader for unencrypted homebrew, plus Pkg extraction and AES-CBC for
+  dumps you own.
 
 Legal basis:
 
@@ -170,7 +172,7 @@ covered by unit tests (`cargo test`).
 ### The C++ and Rust split
 
 Be clear about the proportions: **the emulator is Rust, and C++ is deliberately
-limited to the pixel kernels**. Scaling 1286x724 to 1920x1080 every frame is a
+limited to the two inner loops where hand-written SIMD pays**. Scaling 1286x724 to 1920x1080 every frame is a
 tight loop over pixels, so that loop is written twice and the fast copy runs
 when the CPU supports it. By line count C++ is under 1% of the project, and the
 language bar on GitHub reflects that.
@@ -179,6 +181,8 @@ language bar on GitHub reflects that.
   threading, and holds the loader, the CPU, the kernel, the HLE and the GUI.
 - C++ (`cpp/perf/upscale_kernels.*`) runs both resampling passes and the
   sharpen with AVX2 intrinsics, one call per row.
+- C++ (`cpp/crypto/aes_cbc.*`) decrypts container payloads with AES-NI, with a
+  table-driven copy for CPUs that lack it.
 - `src/perf/native.rs` is the FFI layer. When the library is missing or the CPU
   has no AVX2, the Rust reference kernels take over, so the build never depends
   on a particular CPU.
@@ -204,6 +208,34 @@ frame cost rather than an isolated kernel. The C++ half is built by `build.rs`
 through `cc`; `CMakeLists.txt` builds the same sources on their own for
 profiling. `pc4 --print-plan` reports which path
 this machine will use, and so does the Graphics tab.
+
+### Containers: Pkg, Self and AES
+
+`pc4 --extract game.pkg --out dir` unpacks a package and prints what came out;
+`--pkg-key` and `--pkg-iv` (or `PC4_PKG_KEY` and `PC4_PKG_IV`) supply the key for
+encrypted entries. Loading a package does the same in memory: parse the entry
+table, take `eboot.bin`, find the ELF inside it and map that.
+
+- `src/loader/pkg.rs` reads the header, the entry table and the name table, and
+  refuses anything that would write outside the output directory.
+- `src/loader/self_.rs` takes the ELF from the segment table when the table is
+  sane, and falls back to a scan that validates the ELF64 header.
+- `src/crypto/mod.rs` holds a pure Rust AES-128/192/256, and
+  `cpp/crypto/aes_cbc.cpp` the AES-NI path. All three implementations are held
+  to the NIST SP 800-38A vectors and to each other, byte for byte.
+
+Decrypting 1 MiB of payload, same host:
+
+| Implementation | Throughput |
+|---|---|
+| C++ AES-NI | 2.5 GiB/s |
+| Rust reference | 67 MiB/s |
+| C++ portable tables | 50 MiB/s |
+
+The C++ tables are slower than the Rust reference, so without AES-NI the Rust
+implementation is the one that runs: the fast path is chosen by measurement, not
+by language. `PC4_AES=portable` and `PC4_AES=rust` pin either side, which is how
+the three are compared in CI.
 
 ### DLSS and FSR
 
@@ -257,7 +289,11 @@ Pc4/
 │   │   ├── plan.rs               Render scale, filter choice, dynamic resolution
 │   │   ├── upscale.rs            Resampling filters and sharpening
 │   │   └── native.rs             FFI to the C++ kernels, Rust fallback
-│   ├── loader/mod.rs             ELF, SELF and PKG loader
+│   ├── crypto/mod.rs             AES-CBC reference and the FFI to the C++ path
+│   ├── loader/
+│   │   ├── mod.rs                Loader: ELF, SELF and PKG entry point
+│   │   ├── pkg.rs                Pkg header, entry table, extraction
+│   │   └── self_.rs              Self segment table and inner ELF lookup
 │   ├── audio/mod.rs              Audio output
 │   ├── input/mod.rs              Controller and keyboard input
 │   ├── utils/                    Logging, timers, math helpers
@@ -274,9 +310,11 @@ Pc4/
 │       ├── status_bar.rs         Status bar
 │       └── about.rs              About dialog
 ├── benches/upscale.rs            Criterion benchmark: backend and filter comparison
-├── cpp/perf/                     The whole C++ half: AVX2 resampling and sharpen
+├── benches/crypto.rs             Criterion benchmark: AES-NI against the references
+├── cpp/perf/                     AVX2 resampling and sharpen
+├── cpp/crypto/                   AES-CBC with AES-NI
 ├── Cargo.toml                    Rust dependencies
-├── CMakeLists.txt                Standalone build of the C++ kernels
+├── CMakeLists.txt                Standalone build of the C++ half
 ├── build.rs                      Rust and C++ bridge
 ├── install.sh                    Installer for Linux and macOS
 ├── install.ps1                   Installer for Windows
@@ -294,8 +332,9 @@ Pc4/
 | Kernel HLE syscalls | In progress | read, write, mmap, munmap, mprotect, thr_self, thr_exit; guest exit stops the emulator instead of taking it down |
 | Virtual file system | In progress | Works for homebrew paths |
 | ELF loader | Working | PT_LOAD mapping |
-| SELF loader | Partial | Inner ELF location is heuristic |
-| PKG loader | Partial | Decrypted containers only |
+| SELF loader | Working | Segment table first, validated scan as a fallback |
+| PKG loader | Working | Entry table, extraction, AES-CBC for entries you own the key of |
+| AES-CBC | Working | C++ AES-NI and portable tables plus a Rust reference, NIST vectors and cross-checks |
 | Upscaling and render scale | Working | CPU resampling with tests; the Vulkan path feeds it once frames exist |
 | DLSS / FSR | Not implemented | Needs motion vectors; availability is detected and reported |
 | Audio HLE | In progress | 48 kHz mixing, resampling and a drop-oldest ring with tests; the device callback is the next step |

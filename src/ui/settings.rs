@@ -5,6 +5,7 @@ use egui::{Align2, Color32, Context, FontId, Rect, Response, ScrollArea, Sense, 
 use super::app::EmulatorSettings;
 use super::icons::{self, Icon, BtnKind};
 use super::theme::{mix, FontSize, Palette, Radii, Spacing};
+use crate::crypto;
 use crate::perf::{self, Filter, HardwareProfile, PerformancePlan};
 
 #[derive(PartialEq, Clone, Copy)]
@@ -321,10 +322,30 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings, profile: &HardwareProfi
                 .color(color),
         )
         .on_hover_text(
-            "The vertical pass and the sharpen run in C++ with AVX2 intrinsics; \
-             Rust builds the tap tables and splits the frame across threads. \
-             Without AVX2 the Rust kernels take over. Set PC4_UPSCALE=rust to \
-             force the reference path.",
+            "Both resampling passes and the sharpen run in C++ with AVX2 \
+             intrinsics; Rust builds the tap tables and splits the frame across \
+             threads. Without AVX2 the Rust kernels take over. Set \
+             PC4_UPSCALE=rust to force the reference path.",
+        );
+    });
+
+    row(ui, "Package AES", None, |ui| {
+        let backend = crypto::Backend::detect();
+        let color = match backend {
+            crypto::Backend::Rust => Palette::TEXT_SECONDARY,
+            _ => Palette::TEXT_ACCENT,
+        };
+        ui.label(
+            egui::RichText::new(backend.label())
+                .size(FontSize::TINY)
+                .strong()
+                .color(color),
+        )
+        .on_hover_text(
+            "Self and Pkg payloads are decrypted with AES-CBC. C++ uses the \
+             AES-NI instructions when the CPU has them and portable tables \
+             otherwise; Rust keeps a reference implementation for the fallback \
+             and for the tests. Set PC4_AES=rust to force it.",
         );
     });
 

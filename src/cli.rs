@@ -14,6 +14,13 @@ pub struct CliArgs {
     pub print_plan: bool,
     /// Render scale override, 0.5 to 1.0.
     pub render_scale: Option<f32>,
+    /// Unpack this package, then exit.
+    pub extract: Option<PathBuf>,
+    /// Where the package goes; defaults to `<name>.extracted` next to it.
+    pub out_dir: Option<PathBuf>,
+    /// Key and IV for encrypted package entries, overriding the environment.
+    pub pkg_key: Option<String>,
+    pub pkg_iv: Option<String>,
 }
 
 pub fn parse_args() -> CliArgs {
@@ -27,6 +34,10 @@ pub fn parse_args() -> CliArgs {
         threads: None,
         print_plan: false,
         render_scale: None,
+        extract: None,
+        out_dir: None,
+        pkg_key: None,
+        pkg_iv: None,
     };
 
     while let Some(arg) = args.next() {
@@ -37,6 +48,18 @@ pub fn parse_args() -> CliArgs {
             "--opengl" => result.backend = VideoBackend::OpenGL,
             "--null-gpu" => result.backend = VideoBackend::Null,
             "--print-plan" => result.print_plan = true,
+            "--extract" => {
+                if let Some(value) = args.next() {
+                    result.extract = Some(PathBuf::from(value));
+                }
+            }
+            "--out" => {
+                if let Some(value) = args.next() {
+                    result.out_dir = Some(PathBuf::from(value));
+                }
+            }
+            "--pkg-key" => result.pkg_key = args.next(),
+            "--pkg-iv" => result.pkg_iv = args.next(),
             "--render-scale" => {
                 if let Some(value) = args.next() {
                     result.render_scale = value.parse().ok();
@@ -60,6 +83,10 @@ pub fn parse_args() -> CliArgs {
                      \x20 --threads <N>      Number of CPU threads\n\
                      \x20 --render-scale <S> Render scale from 0.5 to 1.0 (default 1.0)\n\
                      \x20 --print-plan       Print detected hardware and rendering plan\n\
+                     \x20 --extract <PKG>    Unpack a package and exit\n\
+                     \x20 --out <DIR>        Where --extract writes (default: <name>.extracted)\n\
+                     \x20 --pkg-key <HEX>    Key for encrypted package entries\n\
+                     \x20 --pkg-iv <HEX>     IV for encrypted package entries\n\
                      \x20 -h, --help         Show this help",
                     env!("CARGO_PKG_VERSION")
                 );

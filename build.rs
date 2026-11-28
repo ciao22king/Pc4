@@ -6,6 +6,8 @@ fn main() {
         // Frame scaling: AVX2 kernels behind a runtime feature check, so the
         // binary still runs on CPUs without AVX2 (they take the scalar path).
         .file("cpp/perf/upscale_kernels.cpp")
+        // Container decryption: same idea, AES-NI when the CPU has it.
+        .file("cpp/crypto/aes_cbc.cpp")
         .compile("pc4_backend");
 
     // The C++ backend does not call the Vulkan API yet, so the loader is not

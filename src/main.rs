@@ -31,6 +31,10 @@ fn main() -> Result<()> {
 
     let args = cli::parse_args();
 
+    if let Some(package) = &args.extract {
+        return extract_package(package, args.out_dir.clone(), args.pkg_key, args.pkg_iv);
+    }
+
     let profile = HardwareProfile::detect();
 
     // Entry-level hardware gets a lower render scale out of the box; stronger
@@ -97,6 +101,46 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Unpacks a package into a directory and prints what came out.
+fn extract_package(
+    package: &std::path::Path,
+    out_dir: Option<PathBuf>,
+    key_hex: Option<String>,
+    iv_hex: Option<String>,
+) -> Result<()> {
+    use pc4_core::loader::pkg::{EntryKey, Pkg};
+
+    let data = std::fs::read(package)
+        .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", package.display()))?;
+    let bundle = Pkg::parse(&data)?;
+
+    let key = match (key_hex, iv_hex) {
+        (Some(key), Some(iv)) => Some(EntryKey::from_hex(&key, &iv)?),
+        (Some(_), None) => anyhow::bail!("--pkg-key needs --pkg-iv"),
+        (None, Some(_)) => anyhow::bail!("--pkg-iv needs --pkg-key"),
+        (None, None) => EntryKey::from_env(),
+    };
+
+    let target = out_dir.unwrap_or_else(|| pc4_core::loader::extraction_dir(package));
+    let written = bundle.extract_to(&target, key.as_ref())?;
+
+    println!("Pc4 package report");
+    println!("  package   {}", package.display());
+    println!("  entries   {}", bundle.entries.len());
+    println!("  output    {}", target.display());
+    for (entry, path) in bundle.entries.iter().zip(written.iter()) {
+        println!(
+            "  file      {:<32} {:>10} bytes{}",
+            entry.name,
+            entry.size,
+            if entry.encrypted { "  (encrypted)" } else { "" }
+        );
+        println!("            {}", path.display());
+    }
+
+    Ok(())
+}
+
 /// Prints the hardware report and the rendering plan, then exits.
 fn print_plan(config: &EmulatorConfig) {
     let plan = PerformancePlan::resolve(
@@ -124,6 +168,7 @@ fn print_plan(config: &EmulatorConfig) {
         "  kernels    {}",
         pc4_core::perf::Backend::detect().label()
     );
+    println!("  package     {}", pc4_core::crypto::backend_label());
     println!("  DLSS       {}", plan.dlss.short());
 
     for note in &plan.notes {

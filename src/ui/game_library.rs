@@ -1,12 +1,12 @@
-//! Game library panel — grid and list views with sidebar filtering.
+//! Game library: sidebar navigation, grid cards and a dense list view.
 
-use egui::{Color32, Context, Rect, Rounding, ScrollArea, Sense, SidePanel, Ui, Vec2};
-use crate::ui::{
-    icons,
-    menu_bar::ViewMode,
-    theme::{FontSize, Palette, Radii, Spacing},
-};
+use egui::{Align2, Color32, Context, FontId, Rect, Response, Rounding, ScrollArea, Sense,
+           SidePanel, Stroke, Ui, Vec2};
+
 use super::app::Pc4App;
+use super::icons::{self, Icon};
+use super::menu_bar::ViewMode;
+use super::theme::{mix, FontSize, Palette, Radii, Spacing};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameEntry {
@@ -55,25 +55,34 @@ pub enum CompatStatus {
 }
 
 impl CompatStatus {
+    pub const ALL: [Self; 6] = [
+        Self::Perfect,
+        Self::Playable,
+        Self::Ingame,
+        Self::Intro,
+        Self::Nothing,
+        Self::Unknown,
+    ];
+
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Perfect  => "Perfect",
+            Self::Perfect => "Perfect",
             Self::Playable => "Playable",
-            Self::Ingame   => "In-Game",
-            Self::Intro    => "Intro",
-            Self::Nothing  => "Nothing",
-            Self::Unknown  => "Unknown",
+            Self::Ingame => "In-game",
+            Self::Intro => "Intro",
+            Self::Nothing => "Unplayable",
+            Self::Unknown => "Unknown",
         }
     }
 
     pub fn color(&self) -> Color32 {
         match self {
-            Self::Perfect  => Palette::COMPAT_PERFECT,
+            Self::Perfect => Palette::COMPAT_PERFECT,
             Self::Playable => Palette::COMPAT_PLAYABLE,
-            Self::Ingame   => Palette::COMPAT_INGAME,
-            Self::Intro    => Palette::COMPAT_INTRO,
-            Self::Nothing  => Palette::COMPAT_NOTHING,
-            Self::Unknown  => Palette::COMPAT_UNKNOWN,
+            Self::Ingame => Palette::COMPAT_INGAME,
+            Self::Intro => Palette::COMPAT_INTRO,
+            Self::Nothing => Palette::COMPAT_NOTHING,
+            Self::Unknown => Palette::COMPAT_UNKNOWN,
         }
     }
 }
@@ -93,144 +102,253 @@ impl GameLibrary {
     pub fn show(ctx: &Context, app: &mut Pc4App) {
         SidePanel::left("library_sidebar")
             .resizable(true)
-            .min_width(195.0)
-            .max_width(270.0)
-            .default_width(215.0)
+            .min_width(200.0)
+            .max_width(280.0)
+            .default_width(232.0)
             .frame(
                 egui::Frame::none()
                     .fill(Palette::BG_DARK)
-                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
+                    .stroke(Stroke::new(1.0_f32, Palette::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(Spacing::MD)),
             )
             .show(ctx, |ui| Self::sidebar(ui, app));
 
-        egui::CentralPanel::default()
+        let central = egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(Palette::BG_DARKEST)
-                    .inner_margin(egui::Margin::same(Spacing::LG)),
+                    .fill(Palette::BG_DARK)
+                    .inner_margin(egui::Margin {
+                        left: Spacing::LG,
+                        right: Spacing::LG,
+                        top: Spacing::MD,
+                        bottom: Spacing::MD,
+                    }),
             )
             .show(ctx, |ui| {
-                Self::toolbar(ui, app);
+                Self::header(ui, app);
                 ui.add_space(Spacing::MD);
                 match app.view_mode {
                     ViewMode::Grid => Self::grid_view(ui, app),
                     ViewMode::List => Self::list_view(ui, app),
                 }
             });
+        app.central_rect = central.response.rect;
     }
 
     fn sidebar(ui: &mut Ui, app: &mut Pc4App) {
-        ui.label(
-            egui::RichText::new("LIBRARY")
-                .color(Palette::TEXT_MUTED)
-                .size(FontSize::TINY)
-                .strong(),
-        );
-        ui.add_space(Spacing::SM);
+        Self::search_field(ui, app);
+        ui.add_space(Spacing::MD);
 
-        // Search input
-        egui::Frame::none()
-            .fill(Palette::BG_WIDGET)
-            .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
-            .rounding(Radii::SM)
-            .inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 4.0, bottom: 4.0 })
+        let footer_space = 42.0;
+        let list_height = (ui.available_height() - footer_space).max(120.0);
+
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height(list_height)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(icons::SEARCH).size(13.0).color(Palette::TEXT_MUTED));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.search_query)
-                            .hint_text("Filter titles…")
-                            .desired_width(f32::INFINITY)
-                            .frame(false),
-                    );
-                });
-            });
+                ui.set_width(ui.available_width());
 
-        ui.add_space(Spacing::LG);
-        ui.label(egui::RichText::new("COLLECTIONS").size(FontSize::TINY).color(Palette::TEXT_MUTED));
-        ui.add_space(Spacing::XS);
+                super::theme::section_label(ui, "Collections");
+                ui.add_space(Spacing::XS);
 
-        let all_count = app.games.len();
-        let fav_count = app.games.iter().filter(|g| g.favorite).count();
-        let rec_count = app.games.iter().filter(|g| g.last_played.is_some()).count();
+                let all = app.games.len();
+                let favorites = app.games.iter().filter(|g| g.favorite).count();
+                let recent = app.games.iter().filter(|g| g.last_played.is_some()).count();
 
-        Self::sidebar_btn(ui, app, SidebarFilter::All,       &format!("{}  All Games",       icons::GAME),  all_count);
-        Self::sidebar_btn(ui, app, SidebarFilter::Favorites, &format!("{}  Favorites",       icons::STAR),  fav_count);
-        Self::sidebar_btn(ui, app, SidebarFilter::Recent,    &format!("{}  Recently Played", icons::CLOCK), rec_count);
+                if nav_item(ui, Icon::Grid, "All games", all, app.sidebar_filter == SidebarFilter::All).clicked() {
+                    app.sidebar_filter = SidebarFilter::All;
+                }
+                if nav_item(ui, Icon::Star, "Favorites", favorites, app.sidebar_filter == SidebarFilter::Favorites).clicked() {
+                    app.sidebar_filter = SidebarFilter::Favorites;
+                }
+                if nav_item(ui, Icon::Clock, "Recently played", recent, app.sidebar_filter == SidebarFilter::Recent).clicked() {
+                    app.sidebar_filter = SidebarFilter::Recent;
+                }
 
-        ui.add_space(Spacing::LG);
-        ui.label(egui::RichText::new("COMPATIBILITY").size(FontSize::TINY).color(Palette::TEXT_MUTED));
-        ui.add_space(Spacing::XS);
+                ui.add_space(Spacing::LG);
+                super::theme::section_label(ui, "Compatibility");
+                ui.add_space(Spacing::XS);
 
-        for status in [
-            CompatStatus::Perfect,
-            CompatStatus::Playable,
-            CompatStatus::Ingame,
-            CompatStatus::Intro,
-            CompatStatus::Nothing,
-            CompatStatus::Unknown,
-        ] {
-            let count = app.games.iter().filter(|g| g.compat == status).count();
-            let active = app.compat_filter == Some(status);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(icons::COMPAT_OK).color(status.color()).size(10.0));
-                if ui
-                    .selectable_label(active, format!("{} ({})", status.label(), count))
-                    .clicked()
-                {
-                    app.compat_filter = if active { None } else { Some(status) };
+                for status in CompatStatus::ALL {
+                    let count = app.games.iter().filter(|g| g.compat == status).count();
+                    let active = app.compat_filter == Some(status);
+                    if compat_item(ui, status, count, active).clicked() {
+                        app.compat_filter = if active { None } else { Some(status) };
+                    }
                 }
             });
-        }
 
-        ui.add_space(Spacing::LG);
-        ui.separator();
-        ui.add_space(Spacing::SM);
-
-        if ui
-            .add_sized(
-                [ui.available_width(), 30.0],
-                egui::Button::new(format!("{}  Add Folder…", icons::FOLDER_OPEN))
-                    .fill(Palette::BG_WIDGET)
-                    .rounding(Radii::SM),
-            )
-            .clicked()
-        {
-            app.action_add_game_folder();
-        }
-    }
-
-    fn sidebar_btn(ui: &mut Ui, app: &mut Pc4App, filter: SidebarFilter, label: &str, count: usize) {
-        let selected = app.sidebar_filter == filter;
-        let bg = if selected { Palette::BG_SELECTED } else { Color32::TRANSPARENT };
-        let text_color = if selected { Palette::TEXT_PRIMARY } else { Palette::TEXT_SECONDARY };
-
-        ui.horizontal(|ui| {
-            let btn = egui::Button::new(egui::RichText::new(label).color(text_color).size(FontSize::SMALL))
-                .fill(bg)
-                .stroke(if selected {
-                    egui::Stroke::new(1.0_f32, Palette::ACCENT_DIM)
-                } else {
-                    egui::Stroke::NONE
-                })
-                .rounding(Radii::SM);
-
-            if ui.add_sized([ui.available_width() - 30.0, 26.0], btn).clicked() {
-                app.sidebar_filter = filter;
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            if icons::button(ui, Some(Icon::Folder), "Add folder", icons::BtnKind::Normal, true)
+                .on_hover_text("Scan a folder for PS4 titles")
+                .clicked()
+            {
+                app.action_add_game_folder();
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(count.to_string())
-                        .color(Palette::TEXT_MUTED)
-                        .size(FontSize::TINY),
-                );
-            });
         });
     }
 
-    fn toolbar(ui: &mut Ui, app: &mut Pc4App) {
+    fn search_field(ui: &mut Ui, app: &mut Pc4App) {
+        egui::Frame::none()
+            .fill(Palette::BG_WIDGET)
+            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+            .rounding(Radii::SM)
+            .inner_margin(egui::Margin {
+                left: 9.0,
+                right: 9.0,
+                top: 4.0,
+                bottom: 4.0,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+                    icons::paint(ui.painter(), rect, Icon::Search, Palette::TEXT_MUTED, 1.3);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.search_query)
+                            .hint_text("Search titles")
+                            .desired_width(f32::INFINITY)
+                            .frame(false)
+                            .font(FontId::proportional(FontSize::SMALL)),
+                    );
+                });
+            });
+    }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum SidebarFilter {
+    All,
+    Favorites,
+    Recent,
+}
+
+/// Sidebar row with an icon, a label and a right-aligned count.
+fn nav_item(ui: &mut Ui, icon: Icon, label: &str, count: usize, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 30.0),
+        Sense::click(),
+    );
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+
+    let painter = ui.painter();
+    let bg = if selected {
+        Palette::BG_SELECTED
+    } else {
+        mix(Color32::TRANSPARENT, Palette::BG_HOVER, hover)
+    };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, Radii::SM, bg);
+    }
+    if selected {
+        let bar = Rect::from_min_size(
+            egui::pos2(rect.left(), rect.top() + 7.0),
+            Vec2::new(2.0, rect.height() - 14.0),
+        );
+        painter.rect_filled(bar, Rounding::same(1.0), Palette::ACCENT);
+    }
+
+    let icon_color = if selected {
+        Palette::ACCENT_BRIGHT
+    } else {
+        Palette::TEXT_MUTED
+    };
+    icons::paint(
+        painter,
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 20.0, rect.center().y),
+            Vec2::splat(14.0),
+        ),
+        icon,
+        icon_color,
+        1.4,
+    );
+
+    painter.text(
+        egui::pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(FontSize::BODY - 0.5),
+        if selected {
+            Palette::TEXT_PRIMARY
+        } else {
+            Palette::TEXT_SECONDARY
+        },
+    );
+    painter.text(
+        egui::pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        count.to_string(),
+        FontId::proportional(FontSize::TINY),
+        Palette::TEXT_MUTED,
+    );
+
+    resp
+}
+
+/// Sidebar row for a compatibility tier, with a coloured marker.
+fn compat_item(ui: &mut Ui, status: CompatStatus, count: usize, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 26.0),
+        Sense::click(),
+    );
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+
+    let painter = ui.painter();
+    let bg = if selected {
+        Palette::BG_SELECTED
+    } else {
+        mix(Color32::TRANSPARENT, Palette::BG_HOVER, hover)
+    };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, Radii::SM, bg);
+    }
+
+    painter.circle_filled(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        3.5,
+        status.color(),
+    );
+    painter.text(
+        egui::pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        status.label(),
+        FontId::proportional(FontSize::BODY - 0.5),
+        if selected {
+            Palette::TEXT_PRIMARY
+        } else {
+            Palette::TEXT_SECONDARY
+        },
+    );
+    painter.text(
+        egui::pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        count.to_string(),
+        FontId::proportional(FontSize::TINY),
+        Palette::TEXT_MUTED,
+    );
+
+    resp
+}
+
+impl GameLibrary {
+    fn header(ui: &mut Ui, app: &mut Pc4App) {
         ui.horizontal(|ui| {
+            let title = match app.sidebar_filter {
+                SidebarFilter::All => "All games",
+                SidebarFilter::Favorites => "Favorites",
+                SidebarFilter::Recent => "Recently played",
+            };
+            ui.label(
+                egui::RichText::new(title)
+                    .size(FontSize::LARGE)
+                    .color(Palette::TEXT_PRIMARY)
+                    .strong(),
+            );
+            ui.add_space(Spacing::XS);
             let visible = Self::filtered_games(app).len();
             ui.label(
                 egui::RichText::new(format!(
@@ -238,185 +356,223 @@ impl GameLibrary {
                     visible,
                     if visible == 1 { "title" } else { "titles" }
                 ))
-                .color(Palette::TEXT_MUTED)
-                .size(FontSize::SMALL),
+                .size(FontSize::SMALL)
+                .color(Palette::TEXT_MUTED),
             );
 
-            if app.compat_filter.is_some() {
-                if ui.small_button("Clear Filter ✕").clicked() {
-                    app.compat_filter = None;
-                }
-            }
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("sort_combo")
+                if icons::icon_button(ui, Icon::List, app.view_mode == ViewMode::List, "List view").clicked() {
+                    app.view_mode = ViewMode::List;
+                }
+                if icons::icon_button(ui, Icon::Grid, app.view_mode == ViewMode::Grid, "Grid view").clicked() {
+                    app.view_mode = ViewMode::Grid;
+                }
+
+                ui.add_space(Spacing::SM);
+                egui::ComboBox::from_id_salt("sort_mode")
                     .selected_text(format!("Sort: {}", app.sort_mode.label()))
-                    .width(135.0)
+                    .width(150.0)
                     .show_ui(ui, |ui| {
                         for mode in SortMode::ALL {
                             ui.selectable_value(&mut app.sort_mode, mode, mode.label());
                         }
                     });
 
-                ui.add_space(Spacing::SM);
-
-                let grid_active = app.view_mode == ViewMode::Grid;
-                if ui.selectable_label(grid_active, icons::GRID).on_hover_text("Grid View").clicked() {
-                    app.view_mode = ViewMode::Grid;
-                }
-                if ui.selectable_label(!grid_active, icons::LIST).on_hover_text("List View").clicked() {
-                    app.view_mode = ViewMode::List;
+                if let Some(status) = app.compat_filter {
+                    ui.add_space(Spacing::SM);
+                    let (rect, resp) = ui.allocate_exact_size(
+                        Vec2::new(84.0, 22.0),
+                        Sense::click(),
+                    );
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, Radii::PILL, status.color().gamma_multiply(0.14));
+                    painter.text(
+                        egui::pos2(rect.left() + 10.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        status.label(),
+                        FontId::proportional(FontSize::TINY),
+                        status.color(),
+                    );
+                    icons::paint(
+                        painter,
+                        Rect::from_center_size(
+                            egui::pos2(rect.right() - 10.0, rect.center().y),
+                            Vec2::splat(9.0),
+                        ),
+                        Icon::Close,
+                        status.color(),
+                        1.6,
+                    );
+                    if resp.on_hover_text("Clear filter").clicked() {
+                        app.compat_filter = None;
+                    }
                 }
             });
         });
     }
 
     fn grid_view(ui: &mut Ui, app: &mut Pc4App) {
-        let card_w = app.card_size;
-        let card_h = card_w * 1.38;
-        let cols = ((ui.available_width() + Spacing::MD) / (card_w + Spacing::MD)).max(1.0) as usize;
         let games = Self::filtered_games(app);
-
         if games.is_empty() {
             Self::empty_state(ui, app);
             return;
         }
 
+        let card_w = app.card_size;
+        let selected = app.selected_game.clone();
+        let show_cover = app.settings.show_cover_art;
+        let show_size = app.settings.show_file_size;
         let mut actions = Vec::new();
-        let selected_id = app.selected_game.clone();
 
-        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-            egui::Grid::new("game_grid")
-                .num_columns(cols)
-                .spacing([Spacing::MD, Spacing::MD])
-                .show(ui, |ui| {
-                    for (i, entry) in games.iter().enumerate() {
-                        Self::game_card_grid(ui, entry, card_w, card_h, selected_id.as_deref(), &mut actions);
-                        if (i + 1) % cols == 0 {
-                            ui.end_row();
-                        }
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(Spacing::MD, Spacing::MD);
+                ui.horizontal_wrapped(|ui| {
+                    for entry in &games {
+                        Self::grid_card(
+                            ui,
+                            entry,
+                            card_w,
+                            selected.as_deref(),
+                            show_cover,
+                            show_size,
+                            &mut actions,
+                        );
                     }
                 });
-        });
+            });
 
         Self::apply_actions(app, actions);
     }
 
-    fn game_card_grid(
+    fn grid_card(
         ui: &mut Ui,
         entry: &GameEntry,
         w: f32,
-        h: f32,
         selected_id: Option<&str>,
+        show_cover: bool,
+        show_size: bool,
         actions: &mut Vec<CardAction>,
     ) {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+        let cover_h = (w * 0.9).round();
+        let footer_h = 46.0;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, cover_h + footer_h), Sense::click());
 
-        if ui.is_rect_visible(rect) {
-            let painter = ui.painter();
-            let hovered = resp.hovered();
-            let selected = selected_id == Some(entry.title_id.as_str());
-
-            let bg = if selected {
-                Palette::BG_SELECTED
-            } else if hovered {
-                Palette::BG_HOVER
-            } else {
-                Palette::BG_CARD
-            };
-
-            painter.rect_filled(rect, Radii::MD, bg);
-
-            let border_col = if selected {
-                Palette::ACCENT_BRIGHT
-            } else if hovered {
-                Palette::BORDER_BRIGHT
-            } else {
-                Palette::BORDER
-            };
-            painter.rect_stroke(rect, Radii::MD, egui::Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, border_col));
-
-            // Cover area
-            let cover_h = h * 0.70;
-            let cover_rect = Rect::from_min_size(rect.min, Vec2::new(w, cover_h));
-            painter.rect_filled(
-                cover_rect,
-                Rounding { nw: 6.0, ne: 6.0, sw: 0.0, se: 0.0 },
-                Palette::BG_WIDGET,
-            );
-
-            // Subtle monogram in cover art
-            let initials: String = entry
-                .title
-                .split_whitespace()
-                .take(2)
-                .filter_map(|w| w.chars().next())
-                .collect::<String>()
-                .to_uppercase();
-            painter.text(
-                cover_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                if initials.is_empty() { "P4" } else { &initials },
-                egui::FontId::proportional((w * 0.22).clamp(18.0, 32.0)),
-                Palette::TEXT_MUTED,
-            );
-
-            // Format pill (bottom-left of cover)
-            let fmt_pos = cover_rect.left_bottom() + Vec2::new(8.0, -8.0);
-            painter.text(
-                fmt_pos,
-                egui::Align2::LEFT_BOTTOM,
-                &entry.format,
-                egui::FontId::monospace(FontSize::TINY),
-                Palette::TEXT_MUTED,
-            );
-
-            // Compatibility status dot (top-right)
-            painter.circle_filled(rect.min + Vec2::new(w - 11.0, 11.0), 4.5, entry.compat.color());
-
-            // Favorite star (top-left)
-            if entry.favorite {
-                painter.text(
-                    rect.min + Vec2::new(8.0, 6.0),
-                    egui::Align2::LEFT_TOP,
-                    icons::STAR,
-                    egui::FontId::proportional(12.0),
-                    Palette::GOLD,
-                );
-            }
-
-            // Metadata footer
-            let info_top = rect.min + Vec2::new(0.0, cover_h);
-            let title_pos = info_top + Vec2::new(Spacing::SM, Spacing::SM);
-            painter.text(
-                title_pos,
-                egui::Align2::LEFT_TOP,
-                truncate(&entry.title, (w / 7.2) as usize),
-                egui::FontId::proportional(FontSize::SMALL),
-                Palette::TEXT_PRIMARY,
-            );
-
-            painter.text(
-                title_pos + Vec2::new(0.0, 17.0),
-                egui::Align2::LEFT_TOP,
-                &entry.title_id,
-                egui::FontId::monospace(FontSize::TINY),
-                Palette::TEXT_MUTED,
-            );
-
-            // Hover play indicator
-            if hovered {
-                let play_rect = Rect::from_center_size(cover_rect.center(), Vec2::splat(40.0));
-                painter.rect_filled(play_rect, Radii::PILL, Color32::from_rgba_unmultiplied(0, 112, 209, 220));
-                painter.text(
-                    cover_rect.center() + Vec2::new(1.5, 0.0),
-                    egui::Align2::CENTER_CENTER,
-                    icons::PLAY,
-                    egui::FontId::proportional(18.0),
-                    Color32::WHITE,
-                );
-            }
+        if !ui.is_rect_visible(rect) {
+            return;
         }
+
+        let selected = selected_id == Some(entry.title_id.as_str());
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+
+        let painter = ui.painter();
+        let bg = mix(Palette::BG_CARD, Palette::BG_WIDGET, hover);
+        painter.rect_filled(rect, Radii::MD, bg);
+
+        let border = if selected {
+            Stroke::new(1.5_f32, Palette::ACCENT)
+        } else {
+            Stroke::new(1.0_f32, mix(Palette::BORDER, Palette::BORDER_BRIGHT, hover))
+        };
+        painter.rect_stroke(rect, Radii::MD, border);
+
+        let cover = Rect::from_min_size(rect.min, Vec2::new(w, cover_h));
+        let cover_bg = if show_cover {
+            mix(Palette::BG_WIDGET, Palette::BG_HOVER, hover)
+        } else {
+            Palette::BG_CARD
+        };
+        painter.rect_filled(
+            cover,
+            Rounding {
+                nw: 6.0,
+                ne: 6.0,
+                sw: 0.0,
+                se: 0.0,
+            },
+            cover_bg,
+        );
+
+        if show_cover {
+            icons::paint(
+                painter,
+                Rect::from_center_size(cover.center(), Vec2::splat(w * 0.26)),
+                Icon::Disc,
+                Palette::TEXT_MUTED.gamma_multiply(0.45),
+                1.1,
+            );
+        }
+
+        painter.text(
+            egui::pos2(cover.left() + 9.0, cover.bottom() - 8.0),
+            Align2::LEFT_BOTTOM,
+            &entry.format,
+            FontId::monospace(FontSize::TINY - 0.5),
+            Palette::TEXT_MUTED,
+        );
+
+        painter.circle_filled(
+            egui::pos2(cover.right() - 11.0, cover.top() + 11.0),
+            3.5,
+            entry.compat.color(),
+        );
+
+        if entry.favorite {
+            icons::paint(
+                painter,
+                Rect::from_center_size(
+                    egui::pos2(cover.left() + 14.0, cover.top() + 13.0),
+                    Vec2::splat(13.0),
+                ),
+                Icon::Star,
+                Palette::GOLD,
+                1.2,
+            );
+        }
+
+        if hover > 0.05 {
+            let play_center = cover.center();
+            let tint = Color32::from_rgba_unmultiplied(
+                Palette::ACCENT.r(),
+                Palette::ACCENT.g(),
+                Palette::ACCENT.b(),
+                (220.0 * hover) as u8,
+            );
+            painter.circle_filled(play_center, 17.0, tint);
+            icons::paint(
+                painter,
+                Rect::from_center_size(play_center + Vec2::new(1.0, 0.0), Vec2::splat(15.0)),
+                Icon::Play,
+                Color32::WHITE,
+                1.2,
+            );
+        }
+
+        let title_y = cover.bottom() + 9.0;
+        painter.text(
+            egui::pos2(rect.left() + 10.0, title_y),
+            Align2::LEFT_TOP,
+            truncate(&entry.title, (w / 6.2) as usize),
+            FontId::proportional(FontSize::BODY - 0.5),
+            Palette::TEXT_PRIMARY,
+        );
+
+        let mut meta = entry.title_id.clone();
+        if show_size {
+            meta.push_str("  ·  ");
+            meta.push_str(&entry.size_str());
+        }
+        painter.text(
+            egui::pos2(rect.left() + 10.0, title_y + 19.0),
+            Align2::LEFT_TOP,
+            truncate(&meta, (w / 5.4) as usize),
+            FontId::monospace(FontSize::TINY - 0.5),
+            Palette::TEXT_MUTED,
+        );
 
         if resp.clicked() {
             actions.push(CardAction::Select(entry.title_id.clone()));
@@ -427,6 +583,12 @@ impl GameLibrary {
 
         Self::context_menu(&resp, entry, actions);
     }
+
+
+    const COL_STATUS: f32 = 108.0;
+    const COL_TIME: f32 = 88.0;
+    const COL_ID: f32 = 104.0;
+    const COL_STAR: f32 = 26.0;
 
     fn list_view(ui: &mut Ui, app: &mut Pc4App) {
         let games = Self::filtered_games(app);
@@ -435,31 +597,66 @@ impl GameLibrary {
             return;
         }
 
-        ui.horizontal(|ui| {
-            ui.add_space(46.0);
-            ui.label(egui::RichText::new("Title").color(Palette::TEXT_MUTED).size(FontSize::SMALL).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(28.0);
-                ui.label(egui::RichText::new("Status").color(Palette::TEXT_MUTED).size(FontSize::SMALL).strong());
-                ui.add_space(54.0);
-                ui.label(egui::RichText::new("Play Time").color(Palette::TEXT_MUTED).size(FontSize::SMALL).strong());
-                ui.add_space(48.0);
-                ui.label(egui::RichText::new("Title ID").color(Palette::TEXT_MUTED).size(FontSize::SMALL).strong());
-            });
-        });
-        ui.add(egui::Separator::default().horizontal());
+        Self::list_header(ui);
 
+        let selected = app.selected_game.clone();
         let mut actions = Vec::new();
-        let selected_id = app.selected_game.clone();
 
-        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-            for entry in &games {
-                Self::list_row(ui, entry, selected_id.as_deref(), &mut actions);
-                ui.add(egui::Separator::default().horizontal().spacing(0.0));
-            }
-        });
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for entry in &games {
+                    Self::list_row(ui, entry, selected.as_deref(), &mut actions);
+                }
+            });
 
         Self::apply_actions(app, actions);
+    }
+
+    fn list_header(ui: &mut Ui) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+        let painter = ui.painter();
+
+        let right = rect.right() - 6.0;
+        let x_star = right - Self::COL_STAR;
+        let x_id = x_star - Self::COL_ID;
+        let x_time = x_id - Self::COL_TIME;
+        let x_status = x_time - Self::COL_STATUS;
+
+        let font = FontId::proportional(FontSize::TINY);
+        painter.text(
+            egui::pos2(rect.left() + 48.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Title",
+            font.clone(),
+            Palette::TEXT_MUTED,
+        );
+        painter.text(
+            egui::pos2(x_status + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Compatibility",
+            font.clone(),
+            Palette::TEXT_MUTED,
+        );
+        painter.text(
+            egui::pos2(x_id - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            "Play time",
+            font.clone(),
+            Palette::TEXT_MUTED,
+        );
+        painter.text(
+            egui::pos2(x_star - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            "Title ID",
+            font,
+            Palette::TEXT_MUTED,
+        );
+
+        super::theme::hairline(ui);
     }
 
     fn list_row(
@@ -468,63 +665,109 @@ impl GameLibrary {
         selected_id: Option<&str>,
         actions: &mut Vec<CardAction>,
     ) {
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
+
         let selected = selected_id == Some(entry.title_id.as_str());
-        let row_color = if selected { Palette::BG_SELECTED } else { Color32::TRANSPARENT };
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
 
-        let resp = egui::Frame::none()
-            .fill(row_color)
-            .rounding(Radii::SM)
-            .inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 4.0 })
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(42.0);
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, Rounding::ZERO, Palette::BG_SELECTED);
+        } else if hover > 0.0 {
+            painter.rect_filled(
+                rect,
+                Rounding::ZERO,
+                mix(Palette::BG_DARK, Palette::BG_HOVER, hover * 0.7),
+            );
+        }
+        painter.rect_filled(
+            Rect::from_min_size(
+                egui::pos2(rect.left(), rect.bottom() - 1.0),
+                Vec2::new(rect.width(), 1.0),
+            ),
+            Rounding::ZERO,
+            Palette::BORDER_SUBTLE,
+        );
 
-                    let (cover_rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 42.0), Sense::hover());
-                    ui.painter().rect_filled(cover_rect, Radii::SM, Palette::BG_WIDGET);
-                    ui.painter().text(
-                        cover_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        &entry.format,
-                        egui::FontId::monospace(9.0),
-                        Palette::TEXT_MUTED,
-                    );
+        let right = rect.right() - 6.0;
+        let x_star = right - Self::COL_STAR;
+        let x_id = x_star - Self::COL_ID;
+        let x_time = x_id - Self::COL_TIME;
+        let x_status = x_time - Self::COL_STATUS;
 
-                    ui.add_space(Spacing::SM);
+        let thumb = Rect::from_center_size(
+            egui::pos2(rect.left() + 22.0, rect.center().y),
+            Vec2::splat(32.0),
+        );
+        painter.rect_filled(thumb, Radii::SM, Palette::BG_WIDGET);
+        icons::paint(
+            painter,
+            thumb.shrink(9.0),
+            Icon::Disc,
+            Palette::TEXT_MUTED,
+            1.2,
+        );
 
-                    ui.vertical(|ui| {
-                        ui.add_space(3.0);
-                        ui.label(egui::RichText::new(&entry.title).color(Palette::TEXT_PRIMARY).size(FontSize::BODY));
-                        ui.label(egui::RichText::new(truncate(&entry.path, 64)).color(Palette::TEXT_MUTED).size(FontSize::TINY));
-                    });
+        let title_x = rect.left() + 48.0;
+        let title_chars = (((x_status - title_x - 12.0) / 6.2).max(8.0)) as usize;
+        painter.text(
+            egui::pos2(title_x, rect.center().y - 8.0),
+            Align2::LEFT_CENTER,
+            truncate(&entry.title, title_chars),
+            FontId::proportional(FontSize::BODY - 0.5),
+            Palette::TEXT_PRIMARY,
+        );
+        painter.text(
+            egui::pos2(title_x, rect.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            truncate(&entry.path, title_chars + 6),
+            FontId::monospace(FontSize::TINY - 0.5),
+            Palette::TEXT_MUTED,
+        );
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let badge_color = entry.compat.color();
-                        egui::Frame::none()
-                            .fill(Color32::from_rgba_premultiplied(
-                                badge_color.r() / 5,
-                                badge_color.g() / 5,
-                                badge_color.b() / 5,
-                                255,
-                            ))
-                            .rounding(Radii::PILL)
-                            .inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 2.0, bottom: 2.0 })
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new(entry.compat.label()).color(badge_color).size(FontSize::SMALL));
-                            });
+        painter.circle_filled(
+            egui::pos2(x_status + 12.0, rect.center().y),
+            3.5,
+            entry.compat.color(),
+        );
+        painter.text(
+            egui::pos2(x_status + 22.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            entry.compat.label(),
+            FontId::proportional(FontSize::SMALL),
+            entry.compat.color(),
+        );
 
-                        ui.add_space(Spacing::LG);
-                        ui.label(egui::RichText::new(entry.play_time_str()).color(Palette::TEXT_SECONDARY).size(FontSize::SMALL));
-                        ui.add_space(Spacing::LG);
-                        ui.label(egui::RichText::new(&entry.title_id).color(Palette::TEXT_MUTED).size(FontSize::SMALL).monospace());
+        painter.text(
+            egui::pos2(x_id - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            entry.play_time_str(),
+            FontId::proportional(FontSize::SMALL),
+            Palette::TEXT_SECONDARY,
+        );
+        painter.text(
+            egui::pos2(x_star - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            &entry.title_id,
+            FontId::monospace(FontSize::TINY),
+            Palette::TEXT_MUTED,
+        );
 
-                        if entry.favorite {
-                            ui.label(egui::RichText::new(icons::STAR).color(Palette::GOLD).size(FontSize::SMALL));
-                        }
-                    });
-                });
-            })
-            .response
-            .interact(Sense::click());
+        if entry.favorite {
+            icons::paint(
+                painter,
+                Rect::from_center_size(
+                    egui::pos2(x_star + 13.0, rect.center().y),
+                    Vec2::splat(12.0),
+                ),
+                Icon::Star,
+                Palette::GOLD,
+                1.1,
+            );
+        }
 
         if resp.clicked() {
             actions.push(CardAction::Select(entry.title_id.clone()));
@@ -536,29 +779,34 @@ impl GameLibrary {
         Self::context_menu(&resp, entry, actions);
     }
 
-    fn context_menu(resp: &egui::Response, entry: &GameEntry, actions: &mut Vec<CardAction>) {
+    fn context_menu(resp: &Response, entry: &GameEntry, actions: &mut Vec<CardAction>) {
         resp.context_menu(|ui| {
-            ui.set_min_width(185.0);
-            if ui.button(format!("{}  Launch", icons::PLAY)).clicked() {
+            ui.set_min_width(200.0);
+
+            if ui.button("Launch").clicked() {
                 actions.push(CardAction::Launch(entry.path.clone()));
                 ui.close_menu();
             }
             ui.separator();
-            let fav_label = if entry.favorite { "Remove Favorite" } else { "Add to Favorites" };
-            if ui.button(format!("{}  {}", icons::STAR, fav_label)).clicked() {
+            let favorite = if entry.favorite {
+                "Remove from favorites"
+            } else {
+                "Add to favorites"
+            };
+            if ui.button(favorite).clicked() {
                 actions.push(CardAction::ToggleFavorite(entry.title_id.clone()));
                 ui.close_menu();
             }
-            if ui.button(format!("{}  Open File Location", icons::FOLDER)).clicked() {
+            if ui.button("Open file location").clicked() {
                 actions.push(CardAction::OpenLocation(entry.path.clone()));
                 ui.close_menu();
             }
             ui.separator();
-            if ui.button(format!("{}  Properties…", icons::INFO)).clicked() {
+            if ui.button("Properties…").clicked() {
                 actions.push(CardAction::OpenProperties(entry.title_id.clone()));
                 ui.close_menu();
             }
-            if ui.button(format!("{}  Remove from Library", icons::REMOVE)).clicked() {
+            if ui.button("Remove from library").clicked() {
                 actions.push(CardAction::Remove(entry.title_id.clone()));
                 ui.close_menu();
             }
@@ -571,16 +819,12 @@ impl GameLibrary {
                 CardAction::Select(id) => app.selected_game = Some(id),
                 CardAction::Launch(path) => app.action_launch_game(&path),
                 CardAction::ToggleFavorite(id) => {
-                    if let Some(g) = app.games.iter_mut().find(|g| g.title_id == id) {
-                        g.favorite = !g.favorite;
+                    if let Some(game) = app.games.iter_mut().find(|g| g.title_id == id) {
+                        game.favorite = !game.favorite;
                     }
                 }
-                CardAction::OpenProperties(id) => {
-                    app.properties_game_id = Some(id);
-                }
-                CardAction::OpenLocation(path) => {
-                    app.action_open_file_location(&path);
-                }
+                CardAction::OpenProperties(id) => app.properties_game_id = Some(id),
+                CardAction::OpenLocation(path) => app.action_open_file_location(&path),
                 CardAction::Remove(id) => {
                     app.games.retain(|g| g.title_id != id);
                     if app.selected_game.as_deref() == Some(id.as_str()) {
@@ -592,95 +836,90 @@ impl GameLibrary {
     }
 
     fn empty_state(ui: &mut Ui, app: &mut Pc4App) {
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(70.0);
-                ui.label(egui::RichText::new(icons::DISC).size(48.0).color(Palette::TEXT_MUTED));
+        ui.allocate_ui_with_layout(
+            Vec2::new(ui.available_width(), ui.available_height()),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.add_space(ui.available_height() * 0.28);
+
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+                icons::paint(
+                    ui.painter(),
+                    rect,
+                    Icon::Disc,
+                    Palette::TEXT_MUTED.gamma_multiply(0.7),
+                    1.0,
+                );
+
                 ui.add_space(Spacing::MD);
                 ui.label(
-                    egui::RichText::new("No PS4 titles found")
-                        .size(FontSize::TITLE)
+                    egui::RichText::new("Nothing in the library yet")
+                        .size(FontSize::LARGE)
                         .color(Palette::TEXT_PRIMARY),
                 );
                 ui.add_space(Spacing::XS);
                 ui.label(
-                    egui::RichText::new("Open an ELF / SELF / PKG homebrew or scan a local folder of personal dumps.")
-                        .color(Palette::TEXT_SECONDARY)
-                        .size(FontSize::BODY),
+                    egui::RichText::new(
+                        "Add a homebrew ELF, SELF or PKG file, or scan a folder of your own dumps.",
+                    )
+                    .size(FontSize::BODY - 0.5)
+                    .color(Palette::TEXT_SECONDARY),
                 );
-                ui.add_space(Spacing::XL);
 
+                ui.add_space(Spacing::XL);
                 ui.horizontal(|ui| {
-                    let total_w = 340.0;
-                    ui.add_space((ui.available_width() - total_w).max(0.0) / 2.0);
-                    if ui
-                        .add(
-                            egui::Button::new(format!("  {}  Open Game…  ", icons::DISC))
-                                .fill(Palette::ACCENT)
-                                .rounding(Radii::MD)
-                                .min_size(Vec2::new(160.0, 36.0)),
-                        )
+                    let total = 300.0;
+                    ui.add_space((ui.available_width() - total).max(0.0) / 2.0);
+                    if icons::button(ui, Some(Icon::Disc), "Open game", icons::BtnKind::Accent, true)
                         .clicked()
                     {
                         app.action_open_game();
                     }
                     ui.add_space(Spacing::SM);
-                    if ui
-                        .add(
-                            egui::Button::new(format!("  {}  Add Folder…  ", icons::FOLDER_OPEN))
-                                .fill(Palette::BG_WIDGET)
-                                .rounding(Radii::MD)
-                                .min_size(Vec2::new(160.0, 36.0)),
-                        )
+                    if icons::button(ui, Some(Icon::Folder), "Add folder", icons::BtnKind::Normal, true)
                         .clicked()
                     {
                         app.action_add_game_folder();
                     }
                 });
-            });
-        });
+            },
+        );
     }
 
     fn filtered_games(app: &Pc4App) -> Vec<GameEntry> {
+        let query = app.search_query.trim().to_lowercase();
         let mut games: Vec<GameEntry> = app
             .games
             .iter()
-            .filter(|g| {
-                if !app.search_query.is_empty() {
-                    let q = app.search_query.to_lowercase();
-                    if !g.title.to_lowercase().contains(&q) && !g.title_id.to_lowercase().contains(&q) {
-                        return false;
-                    }
+            .filter(|game| {
+                if !query.is_empty()
+                    && !game.title.to_lowercase().contains(&query)
+                    && !game.title_id.to_lowercase().contains(&query)
+                {
+                    return false;
                 }
-                if let Some(compat) = app.compat_filter {
-                    if g.compat != compat {
+                if let Some(status) = app.compat_filter {
+                    if game.compat != status {
                         return false;
                     }
                 }
                 match app.sidebar_filter {
-                    SidebarFilter::All       => true,
-                    SidebarFilter::Favorites => g.favorite,
-                    SidebarFilter::Recent    => g.last_played.is_some(),
+                    SidebarFilter::All => true,
+                    SidebarFilter::Favorites => game.favorite,
+                    SidebarFilter::Recent => game.last_played.is_some(),
                 }
             })
             .cloned()
             .collect();
 
         match app.sort_mode {
-            SortMode::Title    => games.sort_by(|a, b| a.title.cmp(&b.title)),
-            SortMode::TitleId  => games.sort_by(|a, b| a.title_id.cmp(&b.title_id)),
-            SortMode::PlayTime => games.sort_by(|b, a| a.play_time_secs.cmp(&b.play_time_secs)),
-            SortMode::Recent   => games.sort_by(|b, a| a.last_played.cmp(&b.last_played)),
+            SortMode::Title => games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+            SortMode::TitleId => games.sort_by(|a, b| a.title_id.cmp(&b.title_id)),
+            SortMode::PlayTime => games.sort_by(|a, b| b.play_time_secs.cmp(&a.play_time_secs)),
+            SortMode::Recent => games.sort_by(|a, b| b.last_played.cmp(&a.last_played)),
         }
         games
     }
-}
-
-#[derive(PartialEq, Clone, Copy)]
-pub enum SidebarFilter {
-    All,
-    Favorites,
-    Recent,
 }
 
 #[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -690,24 +929,26 @@ pub enum SortMode {
     PlayTime,
     Recent,
 }
+
 impl SortMode {
     const ALL: [Self; 4] = [Self::Title, Self::TitleId, Self::PlayTime, Self::Recent];
+
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Title    => "Title",
-            Self::TitleId  => "Title ID",
-            Self::PlayTime => "Play Time",
-            Self::Recent   => "Last Played",
+            Self::Title => "Title",
+            Self::TitleId => "Title ID",
+            Self::PlayTime => "Play time",
+            Self::Recent => "Last played",
         }
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-        out.push('…');
-        out
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
+

@@ -1,37 +1,54 @@
-//! Settings window — CPU, GPU, Audio, Input, Paths, Advanced
+//! Settings window: general, CPU, GPU, audio, input, paths and advanced options.
 
-use egui::{Context, Window, Ui, ScrollArea};
-use crate::ui::{icons, theme::{Palette, Radii, Spacing, FontSize}};
+use egui::{Align2, Color32, Context, FontId, Rect, Response, ScrollArea, Sense, Ui, Vec2, Window};
+
+use super::app::EmulatorSettings;
+use super::icons::{self, Icon, BtnKind};
+use super::theme::{mix, FontSize, Palette, Radii, Spacing};
 
 #[derive(PartialEq, Clone, Copy)]
-enum SettingsTab { General, Cpu, Gpu, Audio, Input, Paths, Advanced }
+enum SettingsTab {
+    General,
+    Cpu,
+    Gpu,
+    Audio,
+    Input,
+    Paths,
+    Advanced,
+}
 
 impl SettingsTab {
     const ALL: [Self; 7] = [
-        Self::General, Self::Cpu, Self::Gpu,
-        Self::Audio, Self::Input, Self::Paths, Self::Advanced,
+        Self::General,
+        Self::Cpu,
+        Self::Gpu,
+        Self::Audio,
+        Self::Input,
+        Self::Paths,
+        Self::Advanced,
     ];
+
     fn label(&self) -> &'static str {
         match self {
-            Self::General  => "General",
-            Self::Cpu      => "CPU",
-            Self::Gpu      => "GPU",
-            Self::Audio    => "Audio",
-            Self::Input    => "Input",
-            Self::Paths    => "Paths",
+            Self::General => "General",
+            Self::Cpu => "CPU",
+            Self::Gpu => "Graphics",
+            Self::Audio => "Audio",
+            Self::Input => "Input",
+            Self::Paths => "Folders",
             Self::Advanced => "Advanced",
         }
     }
-    fn icon(&self) -> &'static str {
-        use crate::ui::icons::*;
+
+    fn icon(&self) -> Icon {
         match self {
-            Self::General  => SETTINGS,
-            Self::Cpu      => CPU,
-            Self::Gpu      => GPU,
-            Self::Audio    => AUDIO,
-            Self::Input    => CONTROLLER,
-            Self::Paths    => FOLDER,
-            Self::Advanced => SETTINGS_ADV,
+            Self::General => Icon::Sliders,
+            Self::Cpu => Icon::Cpu,
+            Self::Gpu => Icon::Gpu,
+            Self::Audio => Icon::Volume,
+            Self::Input => Icon::Gamepad,
+            Self::Paths => Icon::Folder,
+            Self::Advanced => Icon::Info,
         }
     }
 }
@@ -41,73 +58,89 @@ pub struct SettingsWindow {
 }
 
 impl Default for SettingsWindow {
-    fn default() -> Self { Self { tab: SettingsTab::General } }
+    fn default() -> Self {
+        Self {
+            tab: SettingsTab::General,
+        }
+    }
 }
 
 impl SettingsWindow {
-    pub fn show(&mut self, ctx: &Context, open: &mut bool, settings: &mut super::app::EmulatorSettings) {
+    pub fn show(&mut self, ctx: &Context, open: &mut bool, settings: &mut EmulatorSettings) {
         let mut close_clicked = false;
-        Window::new(format!("{}  Settings", icons::SETTINGS))
+
+        Window::new("Settings")
             .open(open)
             .resizable(true)
-            .min_size([640.0, 460.0])
-            .default_size([760.0, 520.0])
-            .frame(egui::Frame::window(&ctx.style()).fill(Palette::BG_PANEL))
+            .min_size([732.0, 520.0])
+            .fixed_size([732.0, 520.0])
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(Palette::BG_PANEL)
+                    .rounding(Radii::LG),
+            )
             .show(ctx, |ui| {
+                const BODY_H: f32 = 400.0;
+                ui.set_width(700.0);
+
                 ui.horizontal_top(|ui| {
-                    // ── Left tab strip ────────────────────────────────────
                     egui::Frame::none()
                         .fill(Palette::BG_DARK)
-                        .inner_margin(egui::Margin::same(Spacing::SM))
                         .rounding(Radii::MD)
+                        .inner_margin(egui::Margin::same(Spacing::XS))
                         .show(ui, |ui| {
-                            ui.set_min_width(130.0);
-                            ui.set_max_width(130.0);
+                            ui.set_width(148.0);
+                            ui.set_height(BODY_H);
                             ui.vertical(|ui| {
                                 for tab in SettingsTab::ALL {
-                                    let selected = self.tab == tab;
-                                    let fill = if selected { Palette::BG_SELECTED } else { egui::Color32::TRANSPARENT };
-                                    let col  = if selected { Palette::TEXT_PRIMARY } else { Palette::TEXT_SECONDARY };
-                                    if ui.add_sized(
-                                        [120.0, 32.0],
-                                        egui::Button::new(
-                                            egui::RichText::new(format!("{}  {}", tab.icon(), tab.label())).color(col).size(FontSize::BODY)
-                                        ).fill(fill).rounding(Radii::SM)
-                                    ).clicked() {
+                                    if tab_row(ui, tab, self.tab == tab).clicked() {
                                         self.tab = tab;
                                     }
                                 }
                             });
                         });
 
-                    ui.separator();
+                    ui.add_space(Spacing::MD);
 
-                    // ── Right content ─────────────────────────────────────
-                    ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                        ui.set_min_width(400.0);
-                        match self.tab {
-                            SettingsTab::General  => self.tab_general(ui, settings),
-                            SettingsTab::Cpu      => self.tab_cpu(ui, settings),
-                            SettingsTab::Gpu      => self.tab_gpu(ui, settings),
-                            SettingsTab::Audio    => self.tab_audio(ui, settings),
-                            SettingsTab::Input    => self.tab_input(ui, settings),
-                            SettingsTab::Paths    => self.tab_paths(ui, settings),
-                            SettingsTab::Advanced => self.tab_advanced(ui, settings),
-                        }
-                    });
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(508.0, BODY_H),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ScrollArea::vertical()
+                                .id_salt("settings_body")
+                                .max_height(BODY_H)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_width(492.0);
+                                    match self.tab {
+                                        SettingsTab::General => tab_general(ui, settings),
+                                        SettingsTab::Cpu => tab_cpu(ui, settings),
+                                        SettingsTab::Gpu => tab_gpu(ui, settings),
+                                        SettingsTab::Audio => tab_audio(ui, settings),
+                                        SettingsTab::Input => tab_input(ui, settings),
+                                        SettingsTab::Paths => tab_paths(ui, settings),
+                                        SettingsTab::Advanced => tab_advanced(ui, settings),
+                                    }
+                                });
+                        },
+                    );
                 });
 
-                ui.separator();
+                ui.add_space(Spacing::MD);
+                super::theme::hairline(ui);
+                ui.add_space(Spacing::SM);
 
-                // Bottom bar
                 ui.horizontal(|ui| {
+                    if icons::button(ui, None, "Reset to defaults", BtnKind::Ghost, true).clicked() {
+                        *settings = EmulatorSettings::default();
+                    }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new("  Apply  ").fill(Palette::ACCENT).rounding(Radii::SM)).clicked() {
+                        if icons::button(ui, None, "Apply", BtnKind::Accent, true).clicked() {
                             close_clicked = true;
                         }
-                        if ui.button("Cancel").clicked() { close_clicked = true; }
-                        if ui.button("Reset to Defaults").clicked() {
-                            *settings = crate::ui::app::EmulatorSettings::default();
+                        if icons::button(ui, None, "Cancel", BtnKind::Normal, true).clicked() {
+                            close_clicked = true;
                         }
                     });
                 });
@@ -117,228 +150,526 @@ impl SettingsWindow {
             *open = false;
         }
     }
+}
 
-    // ── Tab: General ──────────────────────────────────────────────────────────
+fn tab_general(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Interface");
 
-    fn tab_general(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Interface");
-        setting_row(ui, "Language", |ui| {
-            egui::ComboBox::from_id_salt("lang").selected_text("English").show_ui(ui, |ui| {
+    row(ui, "Language", Some("Restart to apply"), |ui| {
+        egui::ComboBox::from_id_salt("language")
+            .selected_text("English")
+            .width(150.0)
+            .show_ui(ui, |ui| {
                 let _ = ui.selectable_label(true, "English");
             });
-        });
-        setting_row(ui, "Theme", |ui| {
-            egui::ComboBox::from_id_salt("theme").selected_text("Dark (Pc4)").show_ui(ui, |ui| {
-                let _ = ui.selectable_label(true, "Dark (Pc4)");
+    });
+
+    row(ui, "Theme", Some("Pc4 dark is the only theme"), |ui| {
+        egui::ComboBox::from_id_salt("theme")
+            .selected_text("Pc4 dark")
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                let _ = ui.selectable_label(true, "Pc4 dark");
             });
-        });
-        setting_toggle(ui, "Start in fullscreen", &mut settings.start_fullscreen);
-        setting_toggle(ui, "Confirm before closing a running game", &mut settings.confirm_close);
-        setting_toggle(ui, "Show game cover art", &mut settings.show_cover_art);
+    });
 
-        Self::section(ui, "Library");
-        setting_toggle(ui, "Scan subfolders for games", &mut settings.scan_subfolders);
-        setting_toggle(ui, "Show game file size", &mut settings.show_file_size);
-    }
+    toggle_row(ui, "Start in fullscreen", None, &mut settings.start_fullscreen);
+    toggle_row(
+        ui,
+        "Confirm before closing a running title",
+        None,
+        &mut settings.confirm_close,
+    );
 
-    // ── Tab: CPU ──────────────────────────────────────────────────────────────
+    section(ui, "Library");
 
-    fn tab_cpu(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Execution Mode");
+    toggle_row(ui, "Show cover art", None, &mut settings.show_cover_art);
+    toggle_row(
+        ui,
+        "Scan subfolders",
+        Some("Include nested directories when adding a folder"),
+        &mut settings.scan_subfolders,
+    );
+    toggle_row(ui, "Show file size", None, &mut settings.show_file_size);
+}
 
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut settings.cpu_mode, CpuMode::Interpreter, "Interpreter");
-            ui.label(egui::RichText::new("Accurate but slow").color(Palette::TEXT_MUTED).size(FontSize::SMALL));
-        });
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut settings.cpu_mode, CpuMode::Jit, "JIT (LLVM)");
-            ui.label(egui::RichText::new("Fast — requires LLVM").color(Palette::TEXT_MUTED).size(FontSize::SMALL));
-        });
+fn tab_cpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Execution");
 
-        Self::section(ui, "Threading");
-        setting_row(ui, "CPU threads", |ui| {
-            ui.add(egui::Slider::new(&mut settings.cpu_threads, 1..=8).suffix(" cores"));
-        });
-        setting_toggle(ui, "Enable SMT (Simultaneous Multi-Threading)", &mut settings.smt);
+    radio_row(
+        ui,
+        &mut settings.cpu_mode,
+        CpuMode::Jit,
+        "JIT compiler",
+        "Translate blocks with LLVM. Fastest option.",
+    );
+    radio_row(
+        ui,
+        &mut settings.cpu_mode,
+        CpuMode::Interpreter,
+        "Interpreter",
+        "Accurate fallback. Noticeably slower.",
+    );
 
-        Self::section(ui, "JIT Options");
-        setting_toggle(ui, "Block linking optimisation", &mut settings.jit_block_link);
-        setting_toggle(ui, "Recompile on context switch", &mut settings.jit_recompile_on_ctx);
-    }
+    section(ui, "Threading");
 
-    // ── Tab: GPU ──────────────────────────────────────────────────────────────
+    row(ui, "CPU threads", None, |ui| {
+        ui.add(egui::Slider::new(&mut settings.cpu_threads, 1..=8).suffix(" cores"));
+    });
+    toggle_row(
+        ui,
+        "Simultaneous multithreading",
+        Some("Treat each Jaguar core as two hardware threads"),
+        &mut settings.smt,
+    );
 
-    fn tab_gpu(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Renderer");
+    section(ui, "Compiler");
 
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut settings.gpu_backend, GpuBackendSetting::Vulkan, "Vulkan");
-            ui.label(egui::RichText::new("Recommended").color(Palette::SUCCESS).size(FontSize::SMALL));
-        });
-        ui.radio_value(&mut settings.gpu_backend, GpuBackendSetting::OpenGl, "OpenGL");
+    toggle_row(
+        ui,
+        "Block linking",
+        Some("Link translated blocks to skip dispatcher overhead"),
+        &mut settings.jit_block_link,
+    );
+    toggle_row(
+        ui,
+        "Recompile on context switch",
+        Some("Higher accuracy, lower performance"),
+        &mut settings.jit_recompile_on_ctx,
+    );
+}
 
-        Self::section(ui, "Resolution");
-        setting_row(ui, "Internal resolution", |ui| {
-            egui::ComboBox::from_id_salt("res")
-                .selected_text(settings.resolution.label())
-                .show_ui(ui, |ui| {
-                    for r in ResolutionScale::ALL {
-                        ui.selectable_value(&mut settings.resolution, r, r.label());
-                    }
-                });
-        });
+fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Renderer");
 
-        Self::section(ui, "Rendering Options");
-        setting_toggle(ui, "VSync", &mut settings.vsync);
-        setting_toggle(ui, "FXAA anti-aliasing", &mut settings.fxaa);
-        setting_toggle(ui, "Anisotropic filtering (16x)", &mut settings.aniso_filter);
-        setting_toggle(ui, "Shader pre-compilation", &mut settings.shader_precompile);
-        setting_toggle(ui, "Async shader compilation", &mut settings.async_shaders);
+    radio_row(
+        ui,
+        &mut settings.gpu_backend,
+        GpuBackendSetting::Vulkan,
+        "Vulkan",
+        "Recommended. Full GCN feature coverage.",
+    );
+    radio_row(
+        ui,
+        &mut settings.gpu_backend,
+        GpuBackendSetting::OpenGl,
+        "OpenGL",
+        "Fallback for drivers without Vulkan support.",
+    );
 
-        Self::section(ui, "Shader Cache");
-        setting_toggle(ui, "Use shader cache", &mut settings.use_shader_cache);
-        setting_row(ui, "Cache location", |ui| {
-            ui.label(egui::RichText::new(&settings.shader_cache_path).color(Palette::TEXT_MUTED).size(FontSize::SMALL));
-            if ui.small_button(icons::FOLDER_OPEN).clicked() {}
-        });
-    }
+    section(ui, "Output");
 
-    // ── Tab: Audio ────────────────────────────────────────────────────────────
-
-    fn tab_audio(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Audio Output");
-        setting_row(ui, "Output device", |ui| {
-            egui::ComboBox::from_id_salt("audio_dev").selected_text("Default").show_ui(ui, |ui| {
-                let _ = ui.selectable_label(true, "Default");
-            });
-        });
-        setting_row(ui, "Sample rate", |ui| {
-            egui::ComboBox::from_id_salt("sample_rate").selected_text("48000 Hz").show_ui(ui, |ui| {
-                let _ = ui.selectable_label(true, "48000 Hz");
-                let _ = ui.selectable_label(false, "44100 Hz");
-            });
-        });
-        setting_row(ui, "Master volume", |ui| {
-            ui.add(egui::Slider::new(&mut settings.master_volume, 0..=100).suffix("%"));
-        });
-        setting_toggle(ui, "Mute audio", &mut settings.mute);
-        setting_toggle(ui, "Enable audio stretching", &mut settings.audio_stretch);
-    }
-
-    // ── Tab: Input ────────────────────────────────────────────────────────────
-
-    fn tab_input(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Controller");
-        setting_row(ui, "Handler", |ui| {
-            egui::ComboBox::from_id_salt("input_handler").selected_text("SDL2 Gamepad").show_ui(ui, |ui| {
-                let _ = ui.selectable_label(true, "SDL2 Gamepad");
-                let _ = ui.selectable_label(false, "Keyboard");
-            });
-        });
-        setting_toggle(ui, "Enable rumble / haptics", &mut settings.rumble);
-        setting_row(ui, "Deadzone", |ui| {
-            ui.add(egui::Slider::new(&mut settings.deadzone, 0.0..=0.5f32).custom_formatter(|v, _| format!("{:.2}", v)));
-        });
-
-        Self::section(ui, "Keyboard Bindings");
-        ui.label(egui::RichText::new("Full key remapping coming soon.").color(Palette::TEXT_MUTED));
-    }
-
-    // ── Tab: Paths ────────────────────────────────────────────────────────────
-
-    fn tab_paths(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        Self::section(ui, "Directories");
-        for (label, path) in [
-            ("Game library",   &mut settings.game_dir),
-            ("Save data",      &mut settings.save_dir),
-            ("Screenshots",    &mut settings.screenshot_dir),
-            ("Shader cache",   &mut settings.shader_cache_path),
-        ] {
-            setting_row(ui, label, |ui| {
-                ui.add(egui::TextEdit::singleline(path).desired_width(240.0));
-                if ui.small_button(icons::FOLDER_OPEN).clicked() {}
-            });
-        }
-
-        ui.add_space(Spacing::MD);
-        ui.colored_label(Palette::WARNING,
-            format!("{} Note: Never point paths at Sony firmware or system files.", icons::WARNING));
-    }
-
-    // ── Tab: Advanced ─────────────────────────────────────────────────────────
-
-    fn tab_advanced(&mut self, ui: &mut Ui, settings: &mut super::app::EmulatorSettings) {
-        ui.colored_label(Palette::WARNING,
-            format!("{} These settings can affect stability. Change with caution.", icons::WARNING));
-        ui.add_space(Spacing::MD);
-
-        Self::section(ui, "Debug");
-        setting_toggle(ui, "Enable debug overlay", &mut settings.debug_overlay);
-        setting_toggle(ui, "Log syscalls to file",  &mut settings.log_syscalls);
-        setting_toggle(ui, "GDB server (port 1234)", &mut settings.gdb_server);
-        setting_row(ui, "Log level", |ui| {
-            egui::ComboBox::from_id_salt("log_level").selected_text("Info").show_ui(ui, |ui| {
-                for l in ["Trace", "Debug", "Info", "Warn", "Error"] {
-                    let _ = ui.selectable_label(l == "Info", l);
+    row(ui, "Internal resolution", None, |ui| {
+        egui::ComboBox::from_id_salt("resolution")
+            .selected_text(settings.resolution.label())
+            .width(190.0)
+            .show_ui(ui, |ui| {
+                for scale in ResolutionScale::ALL {
+                    ui.selectable_value(&mut settings.resolution, scale, scale.label());
                 }
             });
-        });
+    });
 
-        Self::section(ui, "Hacks");
-        setting_toggle(ui, "Skip BIOS intro (always on — no BIOS needed)", &mut settings.skip_bios);
-        ui.add_enabled_ui(false, |ui| {
-            setting_toggle(ui, "Force 60 FPS", &mut false);
-        });
-    }
+    toggle_row(ui, "VSync", None, &mut settings.vsync);
+    toggle_row(ui, "FXAA", Some("Post-process anti-aliasing"), &mut settings.fxaa);
+    toggle_row(ui, "Anisotropic filtering", Some("16x on all textures"), &mut settings.aniso_filter);
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    section(ui, "Shaders");
 
-    fn section(ui: &mut Ui, title: &str) {
-        ui.add_space(Spacing::MD);
-        ui.label(egui::RichText::new(title).color(Palette::TEXT_ACCENT).size(FontSize::MEDIUM).strong());
-        ui.add(egui::Separator::default().horizontal());
-        ui.add_space(Spacing::XS);
-    }
+    toggle_row(
+        ui,
+        "Pre-compile shaders",
+        Some("Trade loading time for steadier frame pacing"),
+        &mut settings.shader_precompile,
+    );
+    toggle_row(ui, "Asynchronous compilation", None, &mut settings.async_shaders);
+    toggle_row(ui, "Persist shader cache", None, &mut settings.use_shader_cache);
+
+    row(ui, "Cache folder", None, |ui| {
+        ui.label(
+            egui::RichText::new(&settings.shader_cache_path)
+                .monospace()
+                .size(FontSize::TINY + 0.5)
+                .color(Palette::TEXT_MUTED),
+        );
+        icons::icon_button(ui, Icon::Folder, false, "Browse");
+    });
 }
 
-fn setting_row(ui: &mut Ui, label: &str, widget: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.label(egui::RichText::new(label).color(Palette::TEXT_SECONDARY).size(FontSize::BODY));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), widget);
+fn tab_audio(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Output device");
+
+    row(ui, "Device", None, |ui| {
+        egui::ComboBox::from_id_salt("audio_device")
+            .selected_text("System default")
+            .width(190.0)
+            .show_ui(ui, |ui| {
+                let _ = ui.selectable_label(true, "System default");
+            });
     });
+
+    row(ui, "Sample rate", None, |ui| {
+        egui::ComboBox::from_id_salt("sample_rate")
+            .selected_text("48 000 Hz")
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                let _ = ui.selectable_label(true, "48 000 Hz");
+                let _ = ui.selectable_label(false, "44 100 Hz");
+            });
+    });
+
+    row(ui, "Master volume", None, |ui| {
+        ui.add(
+            egui::Slider::new(&mut settings.master_volume, 0..=100)
+                .suffix(" %")
+                .clamping(egui::SliderClamping::Always),
+        );
+    });
+
+    toggle_row(ui, "Mute", None, &mut settings.mute);
+    toggle_row(
+        ui,
+        "Time stretching",
+        Some("Keep pitch when the game changes speed"),
+        &mut settings.audio_stretch,
+    );
+}
+
+fn tab_input(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Controller");
+
+    row(ui, "Handler", None, |ui| {
+        egui::ComboBox::from_id_salt("input_handler")
+            .selected_text("SDL2 gamepad")
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                let _ = ui.selectable_label(true, "SDL2 gamepad");
+                let _ = ui.selectable_label(false, "Keyboard");
+            });
+    });
+
+    toggle_row(ui, "Rumble and haptics", None, &mut settings.rumble);
+
+    row(ui, "Stick deadzone", Some("Ignored input below this radius"), |ui| {
+        ui.add(
+            egui::Slider::new(&mut settings.deadzone, 0.0..=0.5)
+                .custom_formatter(|v, _| format!("{:.2}", v)),
+        );
+    });
+
+    section(ui, "Bindings");
+
+    ui.label(
+        egui::RichText::new("Key and button remapping is not implemented yet.")
+            .size(FontSize::SMALL)
+            .color(Palette::TEXT_MUTED),
+    );
+}
+
+fn tab_paths(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    section(ui, "Folders");
+
+    folder_row(ui, "Game library", &mut settings.game_dir);
+    folder_row(ui, "Save data", &mut settings.save_dir);
+    folder_row(ui, "Screenshots", &mut settings.screenshot_dir);
+    folder_row(ui, "Shader cache", &mut settings.shader_cache_path);
+
+    ui.add_space(Spacing::MD);
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+        icons::paint(ui.painter(), rect, Icon::Info, Palette::WARNING, 1.3);
+        ui.add_space(Spacing::SM);
+        ui.label(
+            egui::RichText::new(
+                "Never point these folders at Sony firmware or system files. \
+                 Pc4 refuses to load them.",
+            )
+            .size(FontSize::TINY + 0.5)
+            .color(Palette::TEXT_MUTED),
+        );
+    });
+}
+
+fn tab_advanced(ui: &mut Ui, settings: &mut EmulatorSettings) {
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+        icons::paint(ui.painter(), rect, Icon::Info, Palette::WARNING, 1.3);
+        ui.add_space(Spacing::SM);
+        ui.label(
+            egui::RichText::new("These options can affect stability. Change them with care.")
+                .size(FontSize::SMALL)
+                .color(Palette::TEXT_MUTED),
+        );
+    });
+
+    section(ui, "Diagnostics");
+
+    toggle_row(ui, "Performance overlay", None, &mut settings.debug_overlay);
+    toggle_row(ui, "Log syscalls", Some("Writes a trace file next to the title"), &mut settings.log_syscalls);
+    toggle_row(ui, "GDB stub", Some("Listens on port 1234"), &mut settings.gdb_server);
+
+    row(ui, "Log level", None, |ui| {
+        egui::ComboBox::from_id_salt("log_level")
+            .selected_text("Info")
+            .width(130.0)
+            .show_ui(ui, |ui| {
+                for level in ["Trace", "Debug", "Info", "Warn", "Error"] {
+                    let _ = ui.selectable_label(level == "Info", level);
+                }
+            });
+    });
+
+    section(ui, "Compatibility");
+
+    toggle_row(
+        ui,
+        "Skip startup animation",
+        Some("Always on: Pc4 has no BIOS to boot"),
+        &mut settings.skip_bios,
+    );
+    ui.add_enabled_ui(false, |ui| {
+        let mut forced = false;
+        toggle_row(ui, "Force 60 fps", Some("Not available"), &mut forced);
+    });
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(Spacing::MD);
+    ui.label(
+        egui::RichText::new(title)
+            .size(FontSize::BODY)
+            .strong()
+            .color(Palette::TEXT_PRIMARY),
+    );
+    ui.add_space(Spacing::XS);
+    super::theme::hairline(ui);
     ui.add_space(2.0);
 }
 
-fn setting_toggle(ui: &mut Ui, label: &str, val: &mut bool) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.label(egui::RichText::new(label).color(Palette::TEXT_SECONDARY).size(FontSize::BODY));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.checkbox(val, "");
-        });
-    });
-    ui.add_space(2.0);
+fn row(ui: &mut Ui, label: &str, hint: Option<&str>, widget: impl FnOnce(&mut Ui)) {
+    let available = ui.available_width();
+    let width = if available.is_finite() && available > 200.0 {
+        available
+    } else {
+        480.0
+    };
+    let height = if hint.is_some() { 42.0 } else { 30.0 };
+
+    let label_w = width * 0.56;
+    let control_w = width - label_w;
+
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(label_w, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(label_w);
+                    ui.add_space(if hint.is_some() { 3.0 } else { 8.0 });
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(FontSize::SMALL + 0.5)
+                            .color(Palette::TEXT_PRIMARY),
+                    );
+                    if let Some(hint) = hint {
+                        ui.label(
+                            egui::RichText::new(hint)
+                                .size(FontSize::TINY)
+                                .color(Palette::TEXT_MUTED),
+                        );
+                    }
+                },
+            );
+            ui.allocate_ui_with_layout(
+                Vec2::new(control_w, height),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.set_width(control_w);
+                    widget(ui);
+                },
+            );
+        },
+    );
 }
 
-// ── Settings data model ───────────────────────────────────────────────────────
+fn folder_row(ui: &mut Ui, label: &str, value: &mut String) {
+    row(ui, label, None, |ui| {
+        if icons::icon_button(ui, Icon::Folder, false, "Browse").clicked() {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                *value = dir.to_string_lossy().to_string();
+            }
+        }
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(300.0)
+                .font(FontId::monospace(FontSize::TINY + 0.5)),
+        );
+    });
+}
+
+fn toggle_row(ui: &mut Ui, label: &str, hint: Option<&str>, value: &mut bool) {
+    row(ui, label, hint, |ui| {
+        switch(ui, value);
+    });
+}
+
+fn radio_row<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    current: &mut T,
+    value: T,
+    label: &str,
+    hint: &str,
+) {
+    let available = ui.available_width();
+    let width = if available.is_finite() && available > 200.0 {
+        available
+    } else {
+        480.0
+    };
+    let height = 42.0;
+
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    if resp.clicked() {
+        *current = value;
+    }
+    let selected = *current == value;
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+
+    let painter = ui.painter();
+    painter.text(
+        egui::pos2(rect.left(), rect.top() + 3.0),
+        Align2::LEFT_TOP,
+        label,
+        FontId::proportional(FontSize::SMALL + 0.5),
+        Palette::TEXT_PRIMARY,
+    );
+    painter.text(
+        egui::pos2(rect.left(), rect.top() + 19.0),
+        Align2::LEFT_TOP,
+        hint,
+        FontId::proportional(FontSize::TINY),
+        Palette::TEXT_MUTED,
+    );
+
+    let center = egui::pos2(rect.right() - 9.0, rect.center().y);
+    let ring = if selected {
+        Palette::ACCENT
+    } else {
+        mix(Palette::BORDER_BRIGHT, Palette::TEXT_SECONDARY, hover)
+    };
+    painter.circle_stroke(center, 6.0, egui::Stroke::new(1.0_f32, ring));
+    if selected {
+        painter.circle_filled(center, 3.2, Palette::ACCENT);
+    }
+}
+
+fn switch(ui: &mut Ui, value: &mut bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(34.0, 18.0), Sense::click());
+    if resp.clicked() {
+        *value = !*value;
+        resp.mark_changed();
+    }
+    let on = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("on"), *value, 0.12);
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, Radii::PILL, mix(Palette::BG_ACTIVE, Palette::ACCENT, on));
+    painter.rect_stroke(
+        rect,
+        Radii::PILL,
+        egui::Stroke::new(1.0_f32, mix(Palette::BORDER_BRIGHT, Palette::ACCENT, on)),
+    );
+    let knob_x = rect.left() + 9.0 + on * (rect.width() - 18.0);
+    painter.circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        6.0,
+        if *value {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_SECONDARY
+        },
+    );
+
+    resp
+}
+
+fn tab_row(ui: &mut Ui, tab: SettingsTab, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 30.0),
+        Sense::click(),
+    );
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, Radii::SM, Palette::BG_SELECTED);
+    } else if hover > 0.0 {
+        painter.rect_filled(rect, Radii::SM, mix(Color32::TRANSPARENT, Palette::BG_HOVER, hover));
+    }
+
+    let color = if selected {
+        Palette::TEXT_PRIMARY
+    } else {
+        Palette::TEXT_SECONDARY
+    };
+    icons::paint(
+        painter,
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 18.0, rect.center().y),
+            Vec2::splat(13.0),
+        ),
+        tab.icon(),
+        if selected { Palette::ACCENT_BRIGHT } else { Palette::TEXT_MUTED },
+        1.3,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 32.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        tab.label(),
+        FontId::proportional(FontSize::BODY - 0.5),
+        color,
+    );
+
+    resp
+}
 
 #[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub enum CpuMode { Interpreter, Jit }
+pub enum CpuMode {
+    Interpreter,
+    Jit,
+}
 
 #[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub enum GpuBackendSetting { Vulkan, OpenGl }
+pub enum GpuBackendSetting {
+    Vulkan,
+    OpenGl,
+}
 
 #[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub enum ResolutionScale { Native, X2, X4, X8 }
+pub enum ResolutionScale {
+    Native,
+    X2,
+    X4,
+    X8,
+}
+
 impl ResolutionScale {
     const ALL: [Self; 4] = [Self::Native, Self::X2, Self::X4, Self::X8];
+
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Native => "Native (1920×1080)",
-            Self::X2     => "2× (3840×2160)",
-            Self::X4     => "4× Upscale",
-            Self::X8     => "8× Upscale",
+            Self::Native => "Native (1920x1080)",
+            Self::X2 => "2x (3840x2160)",
+            Self::X4 => "4x supersampling",
+            Self::X8 => "8x supersampling",
         }
     }
 }
+

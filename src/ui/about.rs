@@ -1,130 +1,167 @@
-//! About dialog — version, stack, and legal compliance notice.
+//! About dialog: build information and the legal notice.
 
-use egui::{Context, Window};
-use crate::ui::{
-    icons,
-    theme::{FontSize, Palette, Radii, Spacing},
-};
+use egui::{Color32, Context, Rect, Ui, Vec2, Window};
+
+use super::icons::{self, Icon};
+use super::theme::{FontSize, Palette, Radii, Spacing};
 
 pub struct AboutWindow;
 
 impl AboutWindow {
     pub fn show(ctx: &Context, open: &mut bool) {
         let mut close_clicked = false;
-        Window::new(format!("{}  About Pc4", icons::INFO))
+
+        Window::new("About Pc4")
             .open(open)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([450.0, 370.0])
+            .title_bar(false)
+            .fixed_size([420.0, 392.0])
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .frame(egui::Frame::window(&ctx.style()).fill(Palette::BG_PANEL))
+            .frame(
+                egui::Frame::none()
+                    .fill(Palette::BG_PANEL)
+                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
+                    .rounding(Radii::LG)
+                    .inner_margin(egui::Margin::same(Spacing::XL)),
+            )
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(Spacing::MD);
+                    let (mark_rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(mark_rect, Radii::MD, Palette::ACCENT);
+                    icons::paint(
+                        ui.painter(),
+                        Rect::from_center_size(mark_rect.center(), Vec2::splat(26.0)),
+                        Icon::Disc,
+                        Color32::WHITE,
+                        1.4,
+                    );
 
+                    ui.add_space(Spacing::MD);
                     ui.label(
                         egui::RichText::new("Pc4")
-                            .size(44.0)
-                            .color(Palette::ACCENT_BRIGHT)
-                            .strong(),
+                            .size(26.0)
+                            .strong()
+                            .color(Palette::TEXT_PRIMARY),
                     );
                     ui.label(
-                        egui::RichText::new("PlayStation 4 Emulator")
-                            .size(FontSize::LARGE)
+                        egui::RichText::new("PlayStation 4 emulator")
+                            .size(FontSize::BODY)
                             .color(Palette::TEXT_SECONDARY),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(Spacing::XS);
                     ui.label(
                         egui::RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION")))
-                            .size(FontSize::BODY)
+                            .size(FontSize::TINY)
                             .color(Palette::TEXT_MUTED),
                     );
+                });
 
-                    ui.add_space(Spacing::MD);
-                    ui.separator();
-                    ui.add_space(Spacing::SM);
+                ui.add_space(Spacing::LG);
+                super::theme::hairline(ui);
+                ui.add_space(Spacing::LG);
 
-                    ui.horizontal_wrapped(|ui| {
-                        for (badge, color) in [
-                            ("Rust",     Palette::WARNING),
-                            ("C++20",    Palette::INFO),
-                            ("Vulkan",   Palette::ACCENT_BRIGHT),
-                            ("egui",     Palette::SUCCESS),
-                            ("LLVM JIT", Palette::GOLD),
-                        ] {
-                            egui::Frame::none()
-                                .fill(egui::Color32::from_rgba_premultiplied(
-                                    color.r() / 6,
-                                    color.g() / 6,
-                                    color.b() / 6,
-                                    255,
-                                ))
-                                .rounding(Radii::PILL)
-                                .inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 3.0, bottom: 3.0 })
-                                .show(ui, |ui| {
-                                    ui.label(egui::RichText::new(badge).color(color).size(FontSize::SMALL));
-                                });
-                        }
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "Open-source emulator for the PlayStation 4, written in Rust and C++.",
+                            )
+                            .size(FontSize::BODY - 0.5)
+                            .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_space(Spacing::XS);
+                        ui.label(
+                            egui::RichText::new(
+                                "Runs homebrew ELF, decrypted SELF and PKG titles through an \
+                                 independent high-level reimplementation.",
+                            )
+                            .size(FontSize::BODY - 0.5)
+                            .color(Palette::TEXT_SECONDARY),
+                        );
                     });
+                });
 
-                    ui.add_space(Spacing::MD);
+                ui.add_space(Spacing::LG);
 
-                    egui::Frame::none()
-                        .fill(Palette::BG_CARD)
-                        .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
-                        .rounding(Radii::MD)
-                        .inner_margin(egui::Margin::same(Spacing::MD))
-                        .show(ui, |ui| {
-                            ui.set_width(380.0);
-                            ui.label(
-                                egui::RichText::new(format!("{}  Legal Notice", icons::INFO))
-                                    .color(Palette::TEXT_ACCENT)
-                                    .size(FontSize::SMALL)
-                                    .strong(),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "Pc4 includes no Sony firmware, BIOS, encryption keys, or \
-                                     proprietary system files. Emulation is implemented via \
-                                     independent clean-room HLE (Sony v. Connectix, 2000). \
-                                     Use only homebrew or personal game dumps you legally own.",
-                                )
-                                .color(Palette::TEXT_MUTED)
-                                .size(FontSize::SMALL),
-                            );
+                egui::Frame::none()
+                    .fill(Palette::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER_SUBTLE))
+                    .rounding(Radii::MD)
+                    .inner_margin(egui::Margin::same(Spacing::MD))
+                    .show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
+                            icons::paint(ui.painter(), rect, Icon::Shield, Palette::SUCCESS, 1.3);
+                            ui.add_space(Spacing::SM);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new("No proprietary Sony content")
+                                        .size(FontSize::SMALL)
+                                        .strong()
+                                        .color(Palette::TEXT_PRIMARY),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Pc4 ships no firmware, BIOS, encryption keys or system \
+                                         libraries. Use it only with homebrew or dumps you own.",
+                                    )
+                                    .size(FontSize::TINY + 0.5)
+                                    .color(Palette::TEXT_MUTED),
+                                );
+                            });
                         });
-
-                    ui.add_space(Spacing::MD);
-
-                    ui.horizontal(|ui| {
-                        ui.hyperlink_to(
-                            format!("{} GitHub", icons::GITHUB),
-                            "https://github.com/ciao22king/Pc4",
-                        );
-                        ui.separator();
-                        ui.hyperlink_to(
-                            "License (GPL-2.0)",
-                            "https://github.com/ciao22king/Pc4/blob/main/LICENSE",
-                        );
-                        ui.separator();
-                        ui.hyperlink_to(
-                            "LEGAL.md",
-                            "https://github.com/ciao22king/Pc4/blob/main/LEGAL.md",
-                        );
                     });
 
-                    ui.add_space(Spacing::MD);
-                    if ui
-                        .add(egui::Button::new("  Close  ").fill(Palette::BG_WIDGET).rounding(Radii::MD))
-                        .clicked()
-                    {
+                ui.add_space(Spacing::LG);
+
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    link(ui, "GitHub", "https://github.com/pc4-emu/Pc4");
+                    bullet(ui);
+                    link(
+                        ui,
+                        "License",
+                        "https://github.com/pc4-emu/Pc4/blob/main/LICENSE",
+                    );
+                    bullet(ui);
+                    link(
+                        ui,
+                        "Legal notice",
+                        "https://github.com/pc4-emu/Pc4/blob/main/LEGAL.md",
+                    );
+                });
+
+                ui.add_space(Spacing::LG);
+
+                ui.vertical_centered(|ui| {
+                    if icons::button(ui, None, "Close", icons::BtnKind::Normal, true).clicked() {
                         close_clicked = true;
                     }
                 });
             });
+
         if close_clicked {
             *open = false;
         }
     }
+}
+
+fn link(ui: &mut Ui, label: &str, url: &str) {
+    ui.hyperlink_to(
+        egui::RichText::new(label).size(FontSize::SMALL),
+        url,
+    );
+}
+
+fn bullet(ui: &mut Ui) {
+    ui.label(
+        egui::RichText::new("·")
+            .size(FontSize::SMALL)
+            .color(Palette::TEXT_MUTED),
+    );
 }

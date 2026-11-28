@@ -8,6 +8,7 @@ use parking_lot::RwLock;
 
 use crate::ui::{
     about::AboutWindow,
+    icons::{self, Icon},
     game_card::FpsOverlay,
     game_library::{CompatStatus, GameEntry, GameLibrary, SidebarFilter, SortMode},
     log_panel::LogPanel,
@@ -16,6 +17,7 @@ use crate::ui::{
     settings::{CpuMode, GpuBackendSetting, ResolutionScale, SettingsWindow},
     status_bar::{EmuState, StatusBar},
     theme,
+    theme::Spacing,
 };
 use crate::utils::log::{push_log, LogLevel};
 use crate::{Emulator, EmulatorConfig, VideoBackend};
@@ -128,12 +130,11 @@ pub struct Pc4App {
     pub running_game_title: Option<String>,
     pub status_banner:      Option<String>,
     pub fps:                f64,
-    pub cpu_usage:          f64,
-    pub gpu_usage:          f64,
-    pub ram_usage_mb:       u64,
+    pub frame_time_ms:      f64,
     pub shaders_compiled:   u32,
 
     pub settings:           EmulatorSettings,
+    pub central_rect:       egui::Rect,
     settings_win:           SettingsWindow,
 
     active_emulator:        Option<Arc<RwLock<Emulator>>>,
@@ -157,7 +158,7 @@ impl Default for Pc4App {
             show_settings:      false,
             show_about:         false,
             show_log_panel:     false,
-            show_fps_overlay:   true,
+            show_fps_overlay:   false,
             show_debug_info:    false,
             show_shader_cache:  false,
             show_patches:       false,
@@ -166,11 +167,10 @@ impl Default for Pc4App {
             running_game_title: None,
             status_banner:      None,
             fps:                0.0,
-            cpu_usage:          0.0,
-            gpu_usage:          0.0,
-            ram_usage_mb:       0,
+            frame_time_ms:      0.0,
             shaders_compiled:   0,
             settings:           EmulatorSettings::default(),
+            central_rect:       egui::Rect::NOTHING,
             settings_win:       SettingsWindow::default(),
             active_emulator:    None,
             frame_counter:      0,
@@ -433,19 +433,60 @@ impl Pc4App {
         true
     }
 
+    fn handle_shortcuts(&mut self, ctx: &Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+
+        use egui::Key;
+        let (open, start, pause, stop, restart, fullscreen, screenshot) = ctx.input(|i| {
+            (
+                i.modifiers.command && i.key_pressed(Key::O),
+                i.key_pressed(Key::F5),
+                i.key_pressed(Key::F6),
+                i.key_pressed(Key::F7),
+                i.key_pressed(Key::F8),
+                i.key_pressed(Key::F11),
+                i.key_pressed(Key::F12),
+            )
+        });
+
+        if open {
+            self.action_open_game();
+        }
+        if start {
+            self.action_start();
+        }
+        if pause {
+            self.action_pause_resume();
+        }
+        if stop {
+            self.action_stop();
+        }
+        if restart {
+            self.action_restart();
+        }
+        if fullscreen {
+            self.toggle_fullscreen(ctx);
+        }
+        if screenshot {
+            self.action_screenshot();
+        }
+    }
+
     fn tick(&mut self) {
         self.frame_counter += 1;
         let elapsed = self.last_time.elapsed().as_secs_f64();
         if elapsed >= 0.5 {
-            self.fps = self.frame_counter as f64 / elapsed;
+            let measured = self.frame_counter as f64 / elapsed;
+            self.fps = if self.fps == 0.0 {
+                measured
+            } else {
+                self.fps * 0.6 + measured * 0.4
+            };
+            self.frame_time_ms = if self.fps > 0.0 { 1000.0 / self.fps } else { 0.0 };
             self.frame_counter = 0;
             self.last_time = std::time::Instant::now();
-
-            if self.emu_state == EmuState::Running {
-                self.cpu_usage = 12.0 + (self.fps * 0.08) % 10.0;
-                self.gpu_usage = 24.0 + (self.fps * 0.04) % 15.0;
-                self.ram_usage_mb = 256 + (self.frame_counter % 128);
-            }
         }
     }
 }
@@ -453,8 +494,14 @@ impl Pc4App {
 impl App for Pc4App {
     fn update(&mut self, ctx: &Context, _frame: &mut Frame) {
         self.tick();
+        self.handle_shortcuts(ctx);
 
         MenuBar::show(ctx, self);
+
+        if let Some(message) = self.status_banner.clone() {
+            show_banner(ctx, self, &message);
+        }
+
         StatusBar::show(ctx, self);
         LogPanel::show(ctx, self);
         GameLibrary::show(ctx, self);
@@ -472,41 +519,50 @@ impl App for Pc4App {
         }
 
         if self.show_shader_cache {
-            egui::Window::new("Shader Cache")
-                .open(&mut self.show_shader_cache)
-                .resizable(false)
-                .fixed_size([360.0, 160.0])
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(format!("Cache Path: {}", self.settings.shader_cache_path));
-                    ui.label(format!("Compiled Shaders: {}", self.shaders_compiled));
-                    ui.add_space(12.0);
-                    if ui.button("Clear Cache").clicked() {
-                        self.shaders_compiled = 0;
-                    }
-                });
+            let mut open = self.show_shader_cache;
+            let path = self.settings.shader_cache_path.clone();
+            let compiled = self.shaders_compiled;
+            let mut clear = false;
+            info_window(ctx, &mut open, "Shader cache", |ui| {
+                kv(ui, "Folder", &path);
+                kv(ui, "Compiled shaders", &compiled.to_string());
+                ui.add_space(Spacing::MD);
+                if icons::button(ui, Some(Icon::Trash), "Clear cache", icons::BtnKind::Danger, true)
+                    .clicked()
+                {
+                    clear = true;
+                }
+            });
+            self.show_shader_cache = open;
+            if clear {
+                self.action_clear_shader_cache();
+            }
         }
 
         if self.show_patches {
-            egui::Window::new("Patches")
-                .open(&mut self.show_patches)
-                .resizable(false)
-                .fixed_size([380.0, 180.0])
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label("Select a game in the library to manage community patches.");
-                });
+            let mut open = self.show_patches;
+            info_window(ctx, &mut open, "Patches", |ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "Select a title in the library to manage community patches.",
+                    )
+                    .size(theme::FontSize::SMALL)
+                    .color(theme::Palette::TEXT_SECONDARY),
+                );
+            });
+            self.show_patches = open;
         }
 
         if self.show_cheats {
-            egui::Window::new("Cheat Codes")
-                .open(&mut self.show_cheats)
-                .resizable(false)
-                .fixed_size([380.0, 180.0])
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label("No active cheats loaded for the selected title.");
-                });
+            let mut open = self.show_cheats;
+            info_window(ctx, &mut open, "Cheat codes", |ui| {
+                ui.label(
+                    egui::RichText::new("No cheats loaded for the selected title.")
+                        .size(theme::FontSize::SMALL)
+                        .color(theme::Palette::TEXT_SECONDARY),
+                );
+            });
+            self.show_cheats = open;
         }
 
         if self.emu_state == EmuState::Running {
@@ -526,3 +582,66 @@ impl App for Pc4App {
         eframe::set_value(storage, "pc4_state", &state);
     }
 }
+
+fn show_banner(ctx: &Context, app: &mut Pc4App, message: &str) {
+    egui::TopBottomPanel::top("status_banner")
+        .frame(
+            egui::Frame::none()
+                .fill(theme::Palette::ERROR.gamma_multiply(0.12))
+                .stroke(egui::Stroke::new(1.0_f32, theme::Palette::ERROR.gamma_multiply(0.35)))
+                .inner_margin(egui::Margin {
+                    left: 12.0,
+                    right: 12.0,
+                    top: 6.0,
+                    bottom: 6.0,
+                }),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(message)
+                        .size(theme::FontSize::SMALL)
+                        .color(theme::Palette::ERROR),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, Icon::Close, false, "Dismiss").clicked() {
+                        app.status_banner = None;
+                    }
+                });
+            });
+        });
+}
+
+fn info_window(ctx: &Context, open: &mut bool, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Window::new(title)
+        .open(open)
+        .resizable(false)
+        .collapsible(false)
+        .fixed_size([380.0, 170.0])
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            egui::Frame::window(&ctx.style())
+                .fill(theme::Palette::BG_PANEL)
+                .rounding(theme::Radii::LG),
+        )
+        .show(ctx, body);
+}
+
+fn kv(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .size(theme::FontSize::SMALL)
+                .color(theme::Palette::TEXT_MUTED),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(value)
+                    .size(theme::FontSize::SMALL)
+                    .monospace()
+                    .color(theme::Palette::TEXT_PRIMARY),
+            );
+        });
+    });
+}
+

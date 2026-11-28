@@ -1,58 +1,121 @@
-//! FPS / debug overlay — drawn on top of the game viewport
+//! Performance overlay drawn on top of the main window.
 
-use egui::{Context, Area, Order, Align2};
-use crate::ui::{icons, theme::{Palette, Radii, FontSize}};
+use egui::{Align2, Area, Color32, Context, Order};
+
 use super::app::Pc4App;
+use super::icons::{self, Icon};
+use super::theme::{FontSize, Palette, Radii, Spacing};
 
 pub struct FpsOverlay;
 
 impl FpsOverlay {
     pub fn show(ctx: &Context, app: &Pc4App) {
-        if !app.show_fps_overlay { return; }
+        let dialog_open = app.show_settings
+            || app.show_about
+            || app.properties_game_id.is_some()
+            || app.show_shader_cache
+            || app.show_patches
+            || app.show_cheats;
+
+        if !app.show_fps_overlay || dialog_open {
+            return;
+        }
+
+        if app.central_rect.width() <= 0.0 {
+            return;
+        }
 
         Area::new(egui::Id::new("fps_overlay"))
             .order(Order::Foreground)
-            .anchor(Align2::RIGHT_TOP, [-12.0, 40.0])
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(app.central_rect.right_bottom() - egui::vec2(12.0, 12.0))
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(egui::Color32::from_black_alpha(180))
+                    .fill(Color32::from_rgba_unmultiplied(11, 12, 14, 225))
+                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
                     .rounding(Radii::MD)
-                    .inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 6.0, bottom: 6.0 })
+                    .inner_margin(egui::Margin::same(10.0))
                     .show(ui, |ui| {
-                        ui.set_min_width(130.0);
+                        ui.set_min_width(116.0);
 
-                        let fps_col = if app.fps >= 55.0 { Palette::SUCCESS }
-                                      else if app.fps >= 30.0 { Palette::WARNING }
-                                      else { Palette::ERROR };
+                        let fps_color = if app.fps >= 55.0 {
+                            Palette::SUCCESS
+                        } else if app.fps >= 30.0 {
+                            Palette::WARNING
+                        } else {
+                            Palette::ERROR
+                        };
 
-                        // FPS
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(icons::FPS).color(fps_col).size(12.0));
-                            ui.label(egui::RichText::new(format!("{:.0} FPS", app.fps)).color(fps_col).size(FontSize::MEDIUM).strong());
-                            ui.label(egui::RichText::new(format!("({:.1} ms)", 1000.0 / app.fps.max(1.0))).color(Palette::TEXT_MUTED).size(FontSize::TINY));
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::Vec2::splat(13.0),
+                                egui::Sense::hover(),
+                            );
+                            icons::paint(ui.painter(), rect, Icon::Activity, fps_color, 1.4);
+                            ui.label(
+                                egui::RichText::new(if app.fps >= 0.5 {
+                                    format!("{:.0}", app.fps)
+                                } else {
+                                    "--".to_string()
+                                })
+                                .size(FontSize::LARGE)
+                                .strong()
+                                .color(fps_color),
+                            );
+                            ui.label(
+                                egui::RichText::new("fps")
+                                    .size(FontSize::TINY)
+                                    .color(Palette::TEXT_MUTED),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.1} ms",
+                                            app.frame_time_ms
+                                        ))
+                                        .size(FontSize::TINY)
+                                        .color(Palette::TEXT_SECONDARY),
+                                    );
+                                },
+                            );
                         });
 
                         if app.show_debug_info {
-                            ui.add_space(4.0);
-                            ui.separator();
-                            ui.add_space(2.0);
+                            ui.add_space(Spacing::XS);
+                            super::theme::hairline(ui);
+                            ui.add_space(Spacing::XS);
 
-                            stat_row(ui, icons::CPU, "CPU", &format!("{:.1}%", app.cpu_usage));
-                            stat_row(ui, icons::GPU, "GPU", &format!("{:.1}%", app.gpu_usage));
-                            stat_row(ui, icons::MEMORY, "RAM", &format!("{} MB", app.ram_usage_mb));
-                            stat_row(ui, icons::SHADER_CACHE, "Shaders", &format!("{} compiled", app.shaders_compiled));
+                            stat_row(ui, "Shaders", &format!("{}", app.shaders_compiled));
+                            stat_row(ui, "Threads", &format!("{}", app.settings.cpu_threads));
+                            stat_row(
+                                ui,
+                                "CPU",
+                                match app.settings.cpu_mode {
+                                    super::settings::CpuMode::Jit => "JIT",
+                                    super::settings::CpuMode::Interpreter => "Interpreter",
+                                },
+                            );
                         }
                     });
             });
     }
 }
 
-fn stat_row(ui: &mut egui::Ui, icon: &str, label: &str, value: &str) {
+fn stat_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(icon).color(Palette::TEXT_MUTED).size(10.0));
-        ui.label(egui::RichText::new(label).color(Palette::TEXT_MUTED).size(FontSize::TINY));
+        ui.label(
+            egui::RichText::new(label)
+                .size(FontSize::TINY)
+                .color(Palette::TEXT_MUTED),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(value).color(Palette::TEXT_PRIMARY).size(FontSize::TINY).monospace());
+            ui.label(
+                egui::RichText::new(value)
+                    .size(FontSize::TINY)
+                    .color(Palette::TEXT_PRIMARY),
+            );
         });
     });
 }

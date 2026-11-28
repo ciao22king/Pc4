@@ -1,0 +1,46 @@
+# .gitignore per Pc4
+
+# Rust
+/target/
+Cargo.lock
+
+# C++ build
+/build/
+/cmake-build-*/
+*.o
+*.a
+*.so
+*.dll
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Shader cache (generata a runtime)
+cache/
+
+# IMPORTANTE: Nessun file Sony deve mai essere incluso nel repo
+# Questi pattern assicurano che non vengano accidentalmente committati
+PS4UPDATE.PUP
+*.pup
+*.pkg
+*.eboot
+*bios*.bin
+*firmware*.bin
+sce_sys/
+system/
+# Chiavi crittografiche
+*.key
+*.pem
+*.pfx
+keys/
+keystone/
+
+# Log
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,3 +1,7 @@
+// Release builds on Windows are a GUI application, not a console one: without
+// this, double-clicking pc4.exe opens a terminal window behind the emulator.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Pc4 - PS4 Emulator
 //!
 //! Main entry point. Launches the desktop GUI by default, or headless CLI

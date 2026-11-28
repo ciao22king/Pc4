@@ -11,6 +11,7 @@ use anyhow::Result;
 use tracing::{info, debug, warn, error};
 use std::sync::Arc;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use parking_lot::RwLock;
 
 use crate::memory::MemorySystem;
@@ -129,6 +130,16 @@ impl Kernel {
             current_tid: RwLock::new(1),
             exit_code: RwLock::new(None),
         })
+    }
+
+    /// Mounts a local directory on a PS4 path, so guest opens resolve there.
+    pub fn mount(&self, ps4_path: &str, local: PathBuf) {
+        self.file_descriptors.write().mount(ps4_path, local);
+    }
+
+    /// Hands the VFS the preloaded assets: opening one of them skips the disk.
+    pub fn attach_asset_cache(&self, cache: Arc<crate::preload::AssetCache>) {
+        self.file_descriptors.write().set_asset_cache(cache);
     }
 
     /// Handles a syscall

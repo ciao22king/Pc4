@@ -48,6 +48,17 @@ impl GameLoader {
     pub fn load(&self, path: &Path) -> Result<u64> {
         info!("Loading: {:?}", path);
         
+        // A folder is how a game is normally handed over, so find the boot
+        // file in it rather than failing with "Is a directory".
+        let resolved = if path.is_dir() {
+            let boot = find_boot_file(path)?;
+            info!("Game folder: booting {}", boot.display());
+            path.join(boot)
+        } else {
+            path.to_path_buf()
+        };
+        let path = resolved.as_path();
+
         let data = fs::read(path)?;
         
         let exe_type = self.detect_type(&data);
@@ -236,6 +247,55 @@ impl GameLoader {
             package.entries.len(),
             extracted.display()
         )
+    }
+}
+
+/// Names a PS4 title is booted from, in the order they are tried.
+const BOOT_NAMES: [&str; 3] = ["eboot.bin", "eboot.self", "eboot.elf"];
+
+/// Finds the file to boot inside a game folder.
+///
+/// The standard name wins; otherwise the only executable-looking file at the
+/// top level is used. Subdirectories are not searched: a title's boot file is
+/// always at the root, and guessing deeper would pick up libraries.
+pub fn find_boot_file(dir: &Path) -> Result<PathBuf> {
+    for name in BOOT_NAMES {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Ok(PathBuf::from(name));
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = fs::read_dir(dir)?
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| matches!(extension.to_ascii_lowercase().as_str(), "elf" | "self" | "bin" | "pkg"))
+                .unwrap_or(false)
+        })
+        .filter_map(|path| path.file_name().map(PathBuf::from))
+        .collect();
+    candidates.sort();
+
+    match candidates.len() {
+        0 => bail!(
+            "no boot file in {}: expected eboot.bin or an ELF/SELF/PKG at the top level",
+            dir.display()
+        ),
+        1 => Ok(candidates.remove(0)),
+        _ => bail!(
+            "{} boot candidates in {} ({}); pick one explicitly",
+            candidates.len(),
+            dir.display(),
+            candidates
+                .iter()
+                .map(|c| c.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -466,6 +526,56 @@ mod tests {
 
         let error = harness.loader.load(&path).unwrap_err().to_string();
         assert!(error.contains("Unrecognised"), "{error}");
+    }
+
+    #[test]
+    fn a_game_folder_boots_from_its_standard_name() {
+        let harness = Harness::new();
+        let dir = harness.dir.join("title");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("eboot.bin"), minimal_elf(b"boot")).unwrap();
+        fs::write(dir.join("other.elf"), minimal_elf(b"other")).unwrap();
+
+        assert_eq!(find_boot_file(&dir).unwrap(), PathBuf::from("eboot.bin"));
+    }
+
+    #[test]
+    fn a_game_folder_with_one_executable_boots_from_it() {
+        let harness = Harness::new();
+        let dir = harness.dir.join("title");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("game.elf"), minimal_elf(b"boot")).unwrap();
+        fs::write(dir.join("readme.txt"), b"notes").unwrap();
+
+        assert_eq!(find_boot_file(&dir).unwrap(), PathBuf::from("game.elf"));
+    }
+
+    #[test]
+    fn ambiguous_and_empty_folders_are_reported() {
+        let harness = Harness::new();
+        let dir = harness.dir.join("title");
+        fs::create_dir_all(&dir).unwrap();
+        let error = find_boot_file(&dir).unwrap_err().to_string();
+        assert!(error.contains("no boot file"), "{error}");
+
+        fs::write(dir.join("a.elf"), minimal_elf(b"a")).unwrap();
+        fs::write(dir.join("b.elf"), minimal_elf(b"b")).unwrap();
+        let error = find_boot_file(&dir).unwrap_err().to_string();
+        assert!(error.contains("boot candidates"), "{error}");
+    }
+
+    #[test]
+    fn a_folder_is_loaded_by_finding_its_boot_file() {
+        let harness = Harness::new();
+        let dir = harness.dir.join("title");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("eboot.bin"), minimal_elf(b"folder payload")).unwrap();
+
+        assert_eq!(harness.loader.load(&dir).unwrap(), ENTRY_POINT);
+        assert_eq!(
+            harness.memory.read_bytes(SEGMENT_VADDR, 14).unwrap(),
+            b"folder payload"
+        );
     }
 
     #[test]

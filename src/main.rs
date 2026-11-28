@@ -56,6 +56,10 @@ fn main() -> Result<()> {
         shader_cache_path: default_cache_dir().join("shaders"),
         performance,
         output_size: (1920, 1080),
+        preload: pc4_core::preload::Settings {
+            enabled: !args.no_preload,
+            budget_mb: args.preload_budget.unwrap_or(0),
+        },
     };
 
     validate_legal_requirements(&config)?;
@@ -162,6 +166,13 @@ fn print_plan(config: &EmulatorConfig) {
     println!(
         "  dynamic    {}",
         if plan.settings.dynamic_resolution { "on" } else { "off" }
+    );
+    println!(
+        "  preload    {}",
+        match config.preload.budget_mb {
+            0 => "1/8 of RAM".to_string(),
+            megabytes => format!("{megabytes} MB"),
+        }
     );
     println!("  threads    {}", config.cpu_threads);
     println!(

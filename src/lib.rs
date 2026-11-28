@@ -18,12 +18,13 @@ pub mod crypto;
 pub mod loader;
 pub mod hle;
 pub mod perf;
+pub mod preload;
 pub mod utils;
 pub mod ui;
 
 use anyhow::Result;
-use std::path::PathBuf;
-use tracing::info;
+use std::path::{Path, PathBuf};
+use tracing::{info, warn};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
@@ -60,6 +61,8 @@ pub struct EmulatorConfig {
     pub performance: PerformanceSettings,
     /// Size of the window the frames are presented into.
     pub output_size: (u32, u32),
+    /// Loading-screen preload: read assets before the guest starts.
+    pub preload: preload::Settings,
 }
 
 impl Default for EmulatorConfig {
@@ -73,8 +76,30 @@ impl Default for EmulatorConfig {
             shader_cache_path: PathBuf::from("cache/shaders"),
             performance: PerformanceSettings::default(),
             output_size: (1920, 1080),
+            preload: preload::Settings::default(),
         }
     }
+}
+
+/// Directory holding a game's content.
+///
+/// A package is read next to itself, an executable next to its siblings, and a
+/// directory is used as is. This is the root the VFS mounts on `/app0` and the
+/// preloader walks.
+pub fn content_root(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        return path.to_path_buf();
+    }
+    let is_package = path
+        .extension()
+        .map(|extension| extension.eq_ignore_ascii_case("pkg"))
+        .unwrap_or(false);
+    if is_package {
+        return loader::extraction_dir(path);
+    }
+    path.parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf()
 }
 
 /// Emulator state
@@ -102,6 +127,13 @@ pub struct Emulator {
 
     /// Hardware profile plus the resolved rendering plan.
     performance: PerformanceManager,
+
+    /// Assets read during the loading screen, served by the VFS on open.
+    preload_cache: Arc<preload::AssetCache>,
+    /// Live progress of the preload pass, polled by the loading overlay.
+    preload_progress: Arc<preload::Progress>,
+    /// What the last preload pass did.
+    preload_report: Option<preload::Report>,
 
     /// HLE function registry (libc, libkernel, libScePad).
     hle: crate::hle::HleRegistry,
@@ -150,6 +182,15 @@ impl Emulator {
             Arc::clone(&cpu),
         )?);
 
+        // Preload: the budget comes from the settings, or from installed RAM
+        // when the settings say "auto".
+        let budget = match config.preload.budget_mb {
+            0 => preload::Budget::from_ram(crate::perf::HardwareProfile::detect().ram_mb.max(1) * 1024 * 1024),
+            megabytes => preload::Budget::from_megabytes(megabytes),
+        };
+        let preload_cache = Arc::new(preload::AssetCache::new(budget));
+        let preload_progress = Arc::new(preload::Progress::new());
+
         // Audio
         let audio = Arc::new(AudioSystem::new()?);
         
@@ -173,6 +214,9 @@ impl Emulator {
             audio,
             input,
             performance,
+            preload_cache,
+            preload_progress,
+            preload_report: None,
             hle,
             hle_context,
         })
@@ -219,18 +263,77 @@ impl Emulator {
     }
 
     /// Loads a game (homebrew ELF or decrypted PKG)
+    /// Progress of the preload pass, for the loading screen.
+    pub fn preload_progress(&self) -> Arc<preload::Progress> {
+        Arc::clone(&self.preload_progress)
+    }
+
+    /// What the last preload pass read, if one ran.
+    pub fn preload_report(&self) -> Option<&preload::Report> {
+        self.preload_report.as_ref()
+    }
+
+    /// The asset cache the VFS reads from.
+    pub fn preload_cache(&self) -> &Arc<preload::AssetCache> {
+        &self.preload_cache
+    }
+
+    /// Loads a game (homebrew ELF or decrypted PKG)
     pub fn load_game(&mut self, path: PathBuf) -> Result<()> {
         info!("Loading: {:?}", path);
-        
+
         let loader = GameLoader::new(
             Arc::clone(&self.memory),
             Arc::clone(&self.kernel),
         );
-        
+
         let entry_point = loader.load(&path)?;
         self.cpu.write().set_entry_point(entry_point);
-        
         info!("Game loaded. Entry point: {:#x}", entry_point);
+
+        self.mount_and_preload(&path)
+    }
+
+    /// Mounts the game on `/app0` and reads its assets into memory before the
+    /// guest starts.
+    ///
+    /// This runs between "the entry point is known" and "the CPU starts", which
+    /// is exactly the window the loading screen exists for.
+    fn mount_and_preload(&mut self, path: &Path) -> Result<()> {
+        let content = content_root(path);
+        self.kernel.mount("/app0", content.clone());
+        self.kernel.attach_asset_cache(Arc::clone(&self.preload_cache));
+        self.preload_cache.clear();
+
+        if !self.config.preload.enabled {
+            info!("Preload disabled: assets will be read on first use");
+            return Ok(());
+        }
+
+        self.preload_progress.reset_cancel();
+        let budget = self.preload_cache.budget();
+        let report = preload::preload(&content, budget, &self.preload_cache, &self.preload_progress);
+
+        if report.cancelled {
+            info!("Preload cancelled after {} files", report.files);
+        } else if report.files == 0 {
+            info!("Preload: nothing to read in {}", content.display());
+        } else {
+            info!(
+                "Preload: {} files, {:.1} MiB in {:.0} ms ({:.0} MiB/s), {} skipped, {} unreadable",
+                report.files,
+                report.bytes as f64 / (1024.0 * 1024.0),
+                report.duration.as_secs_f64() * 1000.0,
+                report.throughput_mib(),
+                report.skipped,
+                report.failures.len()
+            );
+        }
+        for (failed, reason) in report.failures.iter().take(5) {
+            warn!("Preload could not read {}: {reason}", failed.display());
+        }
+
+        self.preload_report = Some(report);
         Ok(())
     }
 
@@ -312,6 +415,15 @@ impl Emulator {
     pub fn state(&self) -> EmulatorState {
         *self.state.read()
     }
+
+    /// Handle the UI uses to pause and stop the emulator.
+    ///
+    /// The thread that runs the emulator owns it, so the UI must not lock the
+    /// emulator itself: it would block until the session ends. Pausing and
+    /// stopping only need the state, and this shares it.
+    pub fn state_handle(&self) -> Arc<RwLock<EmulatorState>> {
+        Arc::clone(&self.state)
+    }
 }
 
 fn log_plan(performance: &PerformanceManager) {
@@ -331,5 +443,56 @@ fn log_plan(performance: &PerformanceManager) {
 
     for note in &plan.notes {
         info!("  {note}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn scratch_dir() -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pc4-core-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_directory_is_its_own_content_root() {
+        let dir = scratch_dir();
+        assert_eq!(content_root(&dir), dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_executable_roots_at_its_folder() {
+        assert_eq!(
+            content_root(Path::new("/games/demo/eboot.bin")),
+            PathBuf::from("/games/demo")
+        );
+    }
+
+    #[test]
+    fn a_package_roots_at_its_extraction_folder() {
+        assert_eq!(
+            content_root(Path::new("/games/demo.pkg")),
+            PathBuf::from("/games/demo.extracted")
+        );
+        assert_eq!(
+            content_root(Path::new("/games/demo.PKG")),
+            PathBuf::from("/games/demo.extracted")
+        );
+    }
+
+    #[test]
+    fn a_relative_path_without_a_parent_roots_at_the_current_directory() {
+        assert_eq!(content_root(Path::new("game.elf")), PathBuf::from(""));
     }
 }

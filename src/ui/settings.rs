@@ -55,6 +55,25 @@ impl SettingsTab {
     }
 }
 
+/// Cache sizes offered for the preload, in megabytes. Zero defers to the RAM.
+pub const BUDGET_CHOICES: [(u32, &str); 6] = [
+    (0, "Automatic"),
+    (512, "512 MB"),
+    (1024, "1 GB"),
+    (2048, "2 GB"),
+    (4096, "4 GB"),
+    (8192, "8 GB"),
+];
+
+/// Name shown for a cache size, "Custom" when it is not one of the presets.
+pub fn budget_label(megabytes: u32) -> &'static str {
+    BUDGET_CHOICES
+        .iter()
+        .find(|(value, _)| *value == megabytes)
+        .map(|(_, name)| *name)
+        .unwrap_or("Custom")
+}
+
 pub struct SettingsWindow {
     tab: SettingsTab,
 }
@@ -347,6 +366,26 @@ fn tab_gpu(ui: &mut Ui, settings: &mut EmulatorSettings, profile: &HardwareProfi
              otherwise; Rust keeps a reference implementation for the fallback \
              and for the tests. Set PC4_AES=rust to force it.",
         );
+    });
+
+    toggle_row(
+        ui,
+        "Preload assets",
+        Some("Read maps, textures, shaders and audio before the game starts"),
+        &mut settings.preload_enabled,
+    );
+
+    row(ui, "Preload budget", Some("Automatic uses an eighth of installed RAM"), |ui| {
+        ui.add_enabled_ui(settings.preload_enabled, |ui| {
+            egui::ComboBox::from_id_salt("preload_budget")
+                .selected_text(budget_label(settings.preload_budget_mb))
+                .width(132.0)
+                .show_ui(ui, |ui| {
+                    for (megabytes, name) in BUDGET_CHOICES {
+                        ui.selectable_value(&mut settings.preload_budget_mb, megabytes, name);
+                    }
+                });
+        });
     });
 
     row(ui, "Render scale", None, |ui| {
@@ -876,6 +915,21 @@ pub enum GpuBackendSetting {
 #[cfg(test)]
 mod tests {
     use super::elide_path;
+    use super::{budget_label, BUDGET_CHOICES};
+
+    #[test]
+    fn every_offered_budget_round_trips_through_its_label() {
+        for (megabytes, name) in BUDGET_CHOICES {
+            assert_eq!(budget_label(megabytes), name);
+        }
+    }
+
+    #[test]
+    fn an_unlisted_budget_is_reported_as_custom() {
+        assert_eq!(budget_label(0), "Automatic");
+        assert_eq!(budget_label(768), "Custom");
+        assert_eq!(budget_label(u32::MAX), "Custom");
+    }
 
     #[test]
     fn a_path_that_fits_is_untouched() {

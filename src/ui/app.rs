@@ -20,6 +20,7 @@ use crate::ui::{
     theme,
     theme::Spacing,
 };
+use crate::preload;
 use crate::utils::log::{push_log, LogLevel};
 use crate::{Emulator, EmulatorConfig, VideoBackend};
 
@@ -46,6 +47,10 @@ pub struct EmulatorSettings {
     pub fxaa:                 bool,
     pub aniso_filter:         bool,
     pub shader_precompile:    bool,
+    /// Read the game's assets into memory before the guest starts.
+    pub preload_enabled:      bool,
+    /// Megabyte cap for the preload cache. Zero derives it from installed RAM.
+    pub preload_budget_mb:    u32,
     pub async_shaders:        bool,
     pub use_shader_cache:     bool,
     pub master_volume:        u8,
@@ -111,6 +116,8 @@ impl Default for EmulatorSettings {
             fxaa:                 true,
             aniso_filter:         true,
             shader_precompile:    true,
+            preload_enabled:      true,
+            preload_budget_mb:    0,
             async_shaders:        true,
             use_shader_cache:     true,
             master_volume:        80,
@@ -174,7 +181,10 @@ pub struct Pc4App {
     pub central_rect:       egui::Rect,
     settings_win:           SettingsWindow,
 
-    active_emulator:        Option<Arc<RwLock<Emulator>>>,
+    /// Control handle for the running emulator; see `Emulator::state_handle`.
+    active_state:           Option<Arc<RwLock<crate::EmulatorState>>>,
+    /// Live preload progress of the running title, for the loading screen.
+    active_preload:         Option<Arc<preload::Progress>>,
     frame_counter:          u64,
     last_time:              std::time::Instant,
 }
@@ -210,7 +220,8 @@ impl Default for Pc4App {
             profile:            HardwareProfile::detect(),
             central_rect:       egui::Rect::NOTHING,
             settings_win:       SettingsWindow::default(),
-            active_emulator:    None,
+            active_state:       None,
+            active_preload:     None,
             frame_counter:      0,
             last_time:          std::time::Instant::now(),
         }
@@ -256,15 +267,15 @@ impl Pc4App {
     pub fn action_pause_resume(&mut self) {
         match self.emu_state {
             EmuState::Running => {
-                if let Some(ref emu) = self.active_emulator {
-                    emu.write().pause();
+                if let Some(state) = &self.active_state {
+                    *state.write() = crate::EmulatorState::Paused;
                 }
                 self.emu_state = EmuState::Paused;
                 push_log(LogLevel::Info, "emu", "Emulation paused");
             }
             EmuState::Paused => {
-                if let Some(ref emu) = self.active_emulator {
-                    emu.write().resume();
+                if let Some(state) = &self.active_state {
+                    *state.write() = crate::EmulatorState::Running;
                 }
                 self.emu_state = EmuState::Running;
                 push_log(LogLevel::Info, "emu", "Emulation resumed");
@@ -274,10 +285,11 @@ impl Pc4App {
     }
 
     pub fn action_stop(&mut self) {
-        if let Some(ref emu) = self.active_emulator {
-            emu.write().stop();
+        if let Some(state) = &self.active_state {
+            *state.write() = crate::EmulatorState::Stopped;
         }
-        self.active_emulator = None;
+        self.active_state = None;
+        self.active_preload = None;
         self.emu_state = EmuState::Idle;
         self.running_game_title = None;
         push_log(LogLevel::Info, "emu", "Emulation stopped");
@@ -316,6 +328,11 @@ impl Pc4App {
                 format!("Scanned {:?}: added {} title(s)", folder, added),
             );
         }
+    }
+
+    /// Progress of the running preload pass, for the loading screen.
+    pub fn preload_progress(&self) -> Option<Arc<preload::Progress>> {
+        self.active_preload.clone()
     }
 
     pub fn action_launch_game(&mut self, path_str: &str) {
@@ -358,21 +375,29 @@ impl Pc4App {
             shader_cache_path: PathBuf::from(&self.settings.shader_cache_path),
             performance: self.settings.performance(),
             output_size: perf::DEFAULT_OUTPUT,
+            preload: preload::Settings {
+                enabled: self.settings.preload_enabled,
+                budget_mb: self.settings.preload_budget_mb,
+            },
         };
 
         match Emulator::new(cfg) {
-            Ok(emu) => {
-                let emu_arc = Arc::new(RwLock::new(emu));
-                self.active_emulator = Some(Arc::clone(&emu_arc));
+            Ok(mut emu) => {
+                let state = emu.state_handle();
+                self.active_state = Some(Arc::clone(&state));
+                self.active_preload = Some(emu.preload_progress());
                 self.emu_state = EmuState::Running;
                 self.running_game_title = Some(title.clone());
                 self.status_banner = None;
                 push_log(LogLevel::Info, "emu", format!("Launching {} ({})", title, path_str));
 
+                // The emulator moves into its thread: nothing else may hold its
+                // lock, or the UI would freeze until the session ends.
                 std::thread::spawn(move || {
-                    if let Err(e) = emu_arc.write().run() {
+                    if let Err(e) = emu.run() {
                         push_log(LogLevel::Error, "emu", format!("Execution stopped: {}", e));
                     }
+                    *state.write() = crate::EmulatorState::Stopped;
                 });
             }
             Err(e) => {
@@ -547,6 +572,10 @@ impl App for Pc4App {
         GameLibrary::show(ctx, self);
         FpsOverlay::show(ctx, self);
         PropertiesWindow::show(ctx, self);
+
+        if super::loading::LoadingOverlay::show(ctx, self) {
+            ctx.request_repaint();
+        }
 
         if self.show_settings {
             let mut open = self.show_settings;

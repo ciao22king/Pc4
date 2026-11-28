@@ -15,8 +15,9 @@ See [LEGAL.md](LEGAL.md) for the full compliance notes.
 | Kernel | Orbis OS HLE: syscalls reimplemented from public documentation, including `mmap`, `mprotect`, `munmap` and guest process exit |
 | Audio | HLE libSceAudio (48 kHz stereo), resampled into a device-rate ring |
 | Input | HLE libScePad for the DualShock 4, plus keyboard |
-| Loader | Homebrew ELF, decrypted SELF, decrypted PKG |
-| VFS | Virtual file system; PS4 paths map to directories you own |
+| Loader | Homebrew ELF, decrypted SELF, decrypted PKG, or a folder with the boot file |
+| Preload | Loading-screen pass that reads maps, textures, shaders and audio into memory before the guest starts |
+| VFS | Virtual file system; PS4 paths map to directories you own, served from memory when preloaded |
 | GUI | Native desktop interface built with egui/eframe |
 | Packages | Pkg entry table parsing and extraction; Self segment table; AES-CBC with AES-NI |
 
@@ -142,6 +143,7 @@ Pc4 performance report
   target     60 fps (16.7 ms per frame)
   sharpness  30%
   dynamic    on
+  preload    1/8 of RAM
   threads    8
   DLSS       needs an NVIDIA GPU
 ```
@@ -168,6 +170,46 @@ Dynamic resolution reacts to the frame budget:
 Compatibility mode caps the scale at 75% and forces the cheapest filter, which
 is what you want on an older laptop. All of the above lives in `src/perf/` and is
 covered by unit tests (`cargo test`).
+
+### Loading: preload instead of stutter
+
+A game that reads a map or a texture the moment it is needed stalls the frame
+that asked for it. Pc4 avoids that by reading the whole content folder during
+the loading screen, before the guest starts, and serving those reads from memory
+afterwards.
+
+```
+$ pc4 /games/demo --nogui
+  Game folder: booting eboot.bin
+  ELF loaded. Entry point: 0x400000
+  Preload: 237 files, 22.3 MiB in 20 ms (1137 MiB/s), 1 skipped, 0 unreadable
+  Main loop started
+```
+
+What it does:
+
+- `src/preload/` lists the assets with `manifest`, sorts them by what a game
+  touches first (executable, maps, textures, meshes, shaders, audio, video,
+  data) and reads them in parallel, so a budget that runs out spends itself on
+  the files likely to be needed soonest.
+- the bytes go into an `AssetCache` that the virtual file system consults on
+  every open, so a cached file is never touched on disk again;
+- the budget defaults to an eighth of the installed RAM. Files larger than a
+  quarter of the budget (configurable in the Graphics tab, or with
+  `--preload-budget`) stay on disk: reading a 4 GB archive twice is worse than
+  reading it once when it is needed;
+- the pass is cancellable: Cancel on the loading screen stops the remaining
+  reads, and the game still runs with what has been cached so far;
+- `--no-preload` turns it off entirely for comparison.
+
+The win is the latency of the first touch, not the total bytes read. On the
+corpus in `benches/preload.rs` (256 files, 64 KiB each, page cache warm) the
+same 16 MiB costs 16.6 us from the cache and 3.8 ms from the file system, about
+230 times less. On a cold disk the gap widens.
+
+Caveat, stated plainly: nothing here makes a game load faster. It moves work
+from the frame that would have dropped to the loading screen you are already
+watching.
 
 ### The C++ and Rust split
 

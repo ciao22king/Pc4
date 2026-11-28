@@ -7,6 +7,7 @@ pub mod app;
 pub mod game_card;
 pub mod game_library;
 pub mod icons;
+pub mod loading;
 pub mod log_panel;
 pub mod menu_bar;
 pub mod properties;

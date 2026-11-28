@@ -21,6 +21,10 @@ pub struct CliArgs {
     /// Key and IV for encrypted package entries, overriding the environment.
     pub pkg_key: Option<String>,
     pub pkg_iv: Option<String>,
+    /// Skip the loading-screen preload; assets are read on first use.
+    pub no_preload: bool,
+    /// Preload cache cap in megabytes. Zero derives it from installed RAM.
+    pub preload_budget: Option<u32>,
 }
 
 pub fn parse_args() -> CliArgs {
@@ -38,6 +42,8 @@ pub fn parse_args() -> CliArgs {
         out_dir: None,
         pkg_key: None,
         pkg_iv: None,
+        no_preload: false,
+        preload_budget: None,
     };
 
     while let Some(arg) = args.next() {
@@ -60,6 +66,12 @@ pub fn parse_args() -> CliArgs {
             }
             "--pkg-key" => result.pkg_key = args.next(),
             "--pkg-iv" => result.pkg_iv = args.next(),
+            "--no-preload" => result.no_preload = true,
+            "--preload-budget" => {
+                result.preload_budget = args
+                    .next()
+                    .and_then(|value| value.parse().ok())
+            }
             "--render-scale" => {
                 if let Some(value) = args.next() {
                     result.render_scale = value.parse().ok();
@@ -87,6 +99,8 @@ pub fn parse_args() -> CliArgs {
                      \x20 --out <DIR>        Where --extract writes (default: <name>.extracted)\n\
                      \x20 --pkg-key <HEX>    Key for encrypted package entries\n\
                      \x20 --pkg-iv <HEX>     IV for encrypted package entries\n\
+                     \x20 --no-preload       Read assets on use, not before launch\n\
+                     \x20 --preload-budget   Cache cap in MB (0 = from RAM)\n\
                      \x20 -h, --help         Show this help",
                     env!("CARGO_PKG_VERSION")
                 );

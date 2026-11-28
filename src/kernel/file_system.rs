@@ -15,7 +15,11 @@ use anyhow::{Result, bail};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tracing::{debug, warn};
+
+use crate::preload::AssetCache;
 
 /// FreeBSD/Orbis open flags.
 const O_WRONLY: i32 = 0x1;
@@ -35,6 +39,11 @@ pub struct VirtualFd {
 pub enum FdKind {
     /// Real file on disk
     RealFile(fs::File),
+    /// File whose contents were preloaded: no disk access on read.
+    Cached {
+        data: Arc<[u8]>,
+        position: AtomicU64,
+    },
     /// Emulated device
     VirtualDevice(VirtualDevice),
     /// Pipe
@@ -57,6 +66,9 @@ pub struct FdTable {
     
     /// Mount points: PS4 path -> local path
     mounts: HashMap<String, PathBuf>,
+
+    /// Assets loaded by the preloader, consulted before the disk.
+    cache: Option<Arc<AssetCache>>,
 }
 
 impl Default for FdTable {
@@ -90,13 +102,25 @@ impl FdTable {
             fds,
             next_fd: 3,
             mounts: HashMap::new(),
+            cache: None,
         }
+    }
+
+    /// Attaches the preload cache: opens of cached files stop touching the disk.
+    pub fn set_asset_cache(&mut self, cache: Arc<AssetCache>) {
+        debug!("VFS: preload cache attached ({} entries)", cache.len());
+        self.cache = Some(cache);
     }
 
     /// Mounts a PS4 path onto a local directory
     pub fn mount(&mut self, ps4_path: &str, local_path: PathBuf) {
         debug!("VFS mount: {} -> {:?}", ps4_path, local_path);
         self.mounts.insert(ps4_path.to_string(), local_path);
+    }
+
+    /// Local path behind a PS4 path, if a mount covers it.
+    pub fn local_path(&self, ps4_path: &str) -> Option<PathBuf> {
+        self.translate_path(ps4_path)
     }
 
     /// Translates a PS4 path into a local path
@@ -134,6 +158,27 @@ impl FdTable {
         // Orbis borrows the FreeBSD flag values.
         let access = flags & 0x3;
         let create = flags & O_CREAT != 0;
+
+        // Preloaded contents win over the disk, which is the whole point of the
+        // loading screen. Writes and creates still go to the file system.
+        let read_only = access != O_WRONLY && !create && flags & O_TRUNC == 0;
+        if read_only {
+            if let Some(data) = self.cache.as_ref().and_then(|cache| cache.get(&local_path)) {
+                let fd = self.next_fd;
+                self.next_fd += 1;
+                self.fds.insert(fd, VirtualFd {
+                    fd,
+                    path: path.to_string(),
+                    kind: FdKind::Cached {
+                        data,
+                        position: AtomicU64::new(0),
+                    },
+                    position: 0,
+                });
+                debug!("VFS open: {} served from the preload cache", path);
+                return Ok(fd);
+            }
+        }
 
         let file = fs::OpenOptions::new()
             .read(access != O_WRONLY)
@@ -202,6 +247,17 @@ impl FdTable {
                 let n = (&*file).read(&mut buf)?;
                 buf.truncate(n);
                 Ok(buf)
+            }
+            FdKind::Cached { data, position } => {
+                let start = position.load(Ordering::Relaxed) as usize;
+                let end = (start + len).min(data.len());
+                let chunk = if start < data.len() {
+                    data[start..end].to_vec()
+                } else {
+                    Vec::new()
+                };
+                position.store(end as u64, Ordering::Relaxed);
+                Ok(chunk)
             }
             FdKind::VirtualDevice(VirtualDevice::Null) => Ok(vec![]),
             FdKind::VirtualDevice(VirtualDevice::Zero) => Ok(vec![0u8; len]),
@@ -288,4 +344,112 @@ pub fn fill_random(buf: &mut [u8]) {
     }
 
     STATE.store(state, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use crate::preload::{AssetCache, Budget};
+    use std::sync::atomic::AtomicU32;
+
+    fn scratch_dir() -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pc4-vfs-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn table_with(dir: &Path) -> FdTable {
+        let mut table = FdTable::new();
+        table.mount("/app0", dir.to_path_buf());
+        table
+    }
+
+    #[test]
+    fn paths_are_translated_through_the_most_specific_mount() {
+        let mut table = FdTable::new();
+        table.mount("/app0", PathBuf::from("/games/demo"));
+        table.mount("/app0/sce_sys", PathBuf::from("/games/demo-sys"));
+
+        assert_eq!(
+            table.local_path("/app0/eboot.bin"),
+            Some(PathBuf::from("/games/demo/eboot.bin"))
+        );
+        assert_eq!(
+            table.local_path("/app0/sce_sys/param.sfo"),
+            Some(PathBuf::from("/games/demo-sys/param.sfo"))
+        );
+        assert_eq!(table.local_path("/data/save.bin"), None);
+    }
+
+    #[test]
+    fn a_preloaded_file_is_read_without_touching_the_disk() {
+        let dir = scratch_dir();
+        let file = dir.join("textures").join("hero.gnf");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"on disk").unwrap();
+
+        let cache = Arc::new(AssetCache::new(Budget::from_megabytes(64)));
+        assert!(cache.insert(file.clone(), b"preloaded texture bytes".to_vec()));
+
+        let mut table = table_with(&dir);
+        table.set_asset_cache(Arc::clone(&cache));
+
+        // The disk copy disappears: only the cache can answer now.
+        fs::remove_file(&file).unwrap();
+
+        let fd = table.open("/app0/textures/hero.gnf", 0).unwrap();
+        let first = table.read(fd, 9).unwrap();
+        let rest = table.read(fd, 64).unwrap();
+        assert_eq!(first, b"preloaded");
+        assert_eq!(rest, b" texture bytes");
+        assert!(table.read(fd, 16).unwrap().is_empty(), "past the end reads nothing");
+        assert_eq!(cache.counters(), (1, 0));
+    }
+
+    #[test]
+    fn an_uncached_file_still_comes_from_the_disk() {
+        let dir = scratch_dir();
+        fs::write(dir.join("notes.txt"), b"plain file").unwrap();
+
+        let mut table = table_with(&dir);
+        table.set_asset_cache(Arc::new(AssetCache::new(Budget::from_megabytes(64))));
+
+        let fd = table.open("/app0/notes.txt", 0).unwrap();
+        assert_eq!(table.read(fd, 32).unwrap(), b"plain file");
+    }
+
+    #[test]
+    fn writes_bypass_the_cache() {
+        let dir = scratch_dir();
+        let file = dir.join("save.bin");
+        fs::write(&file, b"old").unwrap();
+
+        let cache = Arc::new(AssetCache::new(Budget::from_megabytes(64)));
+        cache.insert(file.clone(), b"stale".to_vec());
+
+        let mut table = table_with(&dir);
+        table.set_asset_cache(cache);
+
+        let fd = table.open("/app0/save.bin", O_WRONLY | O_TRUNC).unwrap();
+        assert!(matches!(table.fds.get(&fd).unwrap().kind, FdKind::RealFile(_)));
+        table.write(fd, b"new contents").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new contents");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_a_missing_path_is_an_error() {
+        let dir = scratch_dir();
+        let mut table = table_with(&dir);
+        assert!(table.open("/app0/nope.bin", 0).is_err());
+        assert!(table.open("/unknown/nope.bin", 0).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

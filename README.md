@@ -430,11 +430,18 @@ Be clear about where this stands: **0.1.0 does not draw a game yet.** The
 window, the library, the loaders, the kernel calls and the preload work. The
 Vulkan backend is real: it opens an instance and a device, builds render passes
 and pipelines, executes PM4 draws as `vkCmdDraw*` calls, presents frames on the
-GPU and copies them back. What it cannot do yet is take a PS4 draw from a disc:
-the GCN vertex-descriptor decoding and the shader translation are partial, so
-guest draws run through the backend's own pipeline and a game still shows
-nothing. The packages above are the same code, built for each platform, and CI
-draws and reads back a frame on each of them.
+GPU and copies them back.
+
+The GCN front end is in place too. A draw now takes the program pointers out of
+the shader registers, reads the vertex fetch shader, the vertex shader and the
+pixel shader from guest memory, decodes them, translates them to SPIR-V, builds
+a pipeline from those modules and runs the fetch shader on the CPU to assemble
+the vertex buffer. `--gpu-selftest` draws a triangle that way and reads the
+pixels back, on every package.
+
+What is still missing is the rest of the hardware: branching shaders, textures,
+several render targets, blending and depth. Those keep a real title from showing
+a picture, not the absence of a GPU path.
 
 ## Implementation status
 
@@ -445,7 +452,10 @@ draws and reads back a frame on each of them.
 | Vulkan backend | Working | Real instance/device/queue, render passes, GraphicsPipeline, GPU readback; `--gpu-selftest` draws and checks pixels |
 | PM4 command processor | In progress | Type 3 packets, INDEX_TYPE, NUM_INSTANCES, SET_*_REG shadowing, DRAW_INDEX_2 / DRAW_INDEX_AUTO as real draws |
 | Vulkan packaging | Working | AppImage and .exe use the driver loader; the .dmg bundles MoltenVK 1.3.0 |
-| GCN to SPIR-V | In progress | SOP2, VOP2, SMEM and EXP are decoded; emission is partial and no translated module drives a pipeline yet |
+| GCN instruction decoder | Working | VOP1/VOP2/VOP3/VOPC, SOP1/SOP2/SOPC/SOPK/SOPP, SMEM, MUBUF, EXP and VINTRP |
+| GCN to SPIR-V | Working | Straight-line programs: float and integer ALU, compares, conversions, register files as private arrays, user data and constants in one uniform buffer |
+| GCN vertex fetch | Working | The PS4 fetch shader is parsed and interpreted per vertex; V# descriptors, formats, `idxen`/`offen` |
+| Guest shader pipeline | Working | A draw builds a pipeline from the game's own translated modules; verified by `--gpu-selftest` |
 | Kernel HLE syscalls | In progress | read, write, mmap, munmap, mprotect, thr_self, thr_exit; guest exit stops the emulator instead of taking it down |
 | Virtual file system | In progress | Works for homebrew paths |
 | ELF loader | Working | PT_LOAD mapping |

@@ -187,6 +187,10 @@ fn run_gpu_selftest() -> Result<()> {
         "  guest draw  {} px left, {} px right",
         report.draw_coverage.0, report.draw_coverage.1
     );
+    println!(
+        "  GCN shader  {} px left, {} px right",
+        report.shader_coverage.0, report.shader_coverage.1
+    );
     println!("  frames      {}", report.frames);
     println!("  result      passed");
     Ok(())

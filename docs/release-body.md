@@ -86,11 +86,13 @@ folder with the boot file), the HLE kernel, the interpreter, the loading-screen
 preload and the settings UI all work. Add a game, press Play, watch the preload
 run, read the log.
 
-**0.1.0 still does not draw a PS4 game.** The GPU side now executes what the
-command processor sends, but two front-end pieces are incomplete: the GCN
-vertex-descriptor decoding, and the GCN to SPIR-V translation (the decoder
-covers SOP2, VOP2, SMEM and EXP; emission is partial and no translated module
-drives a pipeline yet). Guest draws therefore use the backend's own pipeline,
-and a real title still produces no image. This release is the shell the rest
-gets built on. No Sony firmware, BIOS or game data is included or required,
-ever.
+**0.1.0 still does not draw a PS4 game, but the GPU path that will is in
+place.** A draw now reads the vertex fetch shader, the vertex shader and the
+pixel shader from guest memory, decodes the GCN bytecode, translates it to
+SPIR-V, builds a pipeline from those modules and runs the fetch shader to
+assemble the vertex buffer. `--gpu-selftest` does exactly that on each package
+and checks the pixels that come back.
+
+What is missing is the rest of the hardware: branching shaders, textures,
+several render targets, blending and depth. No Sony firmware, BIOS or game data
+is included or required, ever.

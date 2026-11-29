@@ -15,6 +15,7 @@ use crate::memory::MemorySystem;
 use crate::perf::{Frame, PerformancePlan, Upscaler};
 
 pub mod vulkan;
+pub mod gcn;
 pub mod shader;
 pub mod command_processor;
 pub mod pm4;

@@ -50,7 +50,12 @@ code, so all three packages contain it:
 - a frame is uploaded to a GPU texture, drawn by the presentation pipeline,
   copied back to host memory, and that is what the caller gets;
 - a machine without a Vulkan loader or device no longer pretends: startup logs
-  the reason and falls back to the null GPU.
+  the reason and falls back to the null GPU;
+- a draw now uses the game's own shaders. The vertex fetch shader, the vertex
+  shader and the pixel shader are read from guest memory, decoded as GCN
+  bytecode, translated to SPIR-V and turned into a pipeline for that draw, and
+  the fetch shader runs to assemble the vertex buffer from the `V#`
+  descriptors. Per-draw pipelines are cached by program hash.
 
 Two new commands make the claim checkable:
 
@@ -58,6 +63,11 @@ Two new commands make the claim checkable:
 pc4 --gpu-info        # instance version, device, driver, queue, memory heaps
 pc4 --gpu-selftest    # draws on the GPU, reads the pixels back, exits non-zero on a mismatch
 ```
+
+`--gpu-selftest` draws twice: once with the backend's own pipeline, and once
+from GCN bytecode through the fetch shader, the translator and a pipeline built
+from the translated modules. Both lines have to show lit pixels on the left half
+and none on the right, on every package.
 
 The release workflow runs `--gpu-info` and `--gpu-selftest` on Linux (against
 the built AppImage, on llvmpipe), on Windows, and on the packaged macOS bundle

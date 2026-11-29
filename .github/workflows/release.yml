@@ -93,17 +93,19 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      # The runner has no GPU driver, so Vulkan may be missing here; the
-      # packaged .exe uses the loader the user's driver installs.
+      # The hosted runner has no GPU driver, so there is no vulkan-1.dll and no
+      # ICD to draw with: the packaged .exe uses the loader the user's driver
+      # installs. When a loader *is* present the device must work, or the job
+      # fails instead of shipping a package nobody has drawn with.
       - name: Report the Vulkan device
-        continue-on-error: true
         shell: pwsh
-        run: ./target/release/pc4.exe --gpu-info
-
-      - name: Draw and read back a frame on the GPU
-        continue-on-error: true
-        shell: pwsh
-        run: ./target/release/pc4.exe --gpu-selftest
+        run: |
+          if (Test-Path "$env:SystemRoot\System32\vulkan-1.dll") {
+            ./target/release/pc4.exe --gpu-info
+            ./target/release/pc4.exe --gpu-selftest
+          } else {
+            Write-Host "no vulkan-1.dll on this runner: the .exe uses the loader the GPU driver installs"
+          }
 
       - name: Name the binary
         shell: pwsh

@@ -8,6 +8,7 @@
 
 use anyhow::{anyhow, Context as _, Result};
 use ash::vk;
+use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,12 +50,73 @@ impl Vertex {
     }
 }
 
+/// Dwords of constant buffer each draw owns in the uniform buffer.
+pub const CONSTANT_DWORDS: usize = 8192;
+/// Draws one frame can bind before the constants buffer runs out.
+pub const MAX_BATCHES: usize = 64;
+
+/// A translated guest shader pair.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GuestProgram {
+    pub vs: Vec<u32>,
+    pub ps: Vec<u32>,
+    /// Cache key: a hash of both modules.
+    pub key: u64,
+}
+
+impl GuestProgram {
+    pub fn new(vs: Vec<u32>, ps: Vec<u32>) -> Self {
+        let key = hash_words(&vs) ^ hash_words(&ps).rotate_left(17);
+        Self { vs, ps, key }
+    }
+}
+
+fn hash_words(words: &[u32]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for word in words {
+        hash ^= u64::from(*word);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// One indexed draw queued by the command processor.
 #[derive(Clone, Debug, Default)]
 pub struct DrawBatch {
-    pub vertices: Vec<Vertex>,
+    /// Raw vertex data in the layout the program expects.
+    pub vertices: Vec<u8>,
+    pub vertex_stride: u32,
+    /// Number of `vec4` attributes, at locations `0..attribute_count`.
+    pub attribute_count: u32,
     pub indices: Vec<u32>,
     pub instances: u32,
+    /// Translated shaders; `None` selects the built-in pipeline.
+    pub program: Option<Arc<GuestProgram>>,
+    /// Constant buffer dwords for this draw.
+    pub constants: Vec<u32>,
+}
+
+impl DrawBatch {
+    /// A batch for the built-in pipeline: position and colour per vertex.
+    pub fn from_vertices(vertices: &[Vertex], indices: Vec<u32>, instances: u32) -> Self {
+        Self {
+            vertices: Vertex::as_bytes(vertices).to_vec(),
+            vertex_stride: Vertex::STRIDE,
+            attribute_count: 2,
+            indices,
+            instances,
+            program: None,
+            constants: Vec::new(),
+        }
+    }
+}
+
+/// Where a batch's data landed inside the shared buffers.
+#[derive(Debug, Clone, Copy)]
+struct BatchInfo {
+    vertex_offset: u64,
+    first_index: u32,
+    constants_offset: u64,
 }
 
 /// Which image the presentation pass samples.
@@ -101,6 +163,15 @@ pub struct Renderer {
     readback: Buffer,
     vertices: Buffer,
     indices: Buffer,
+
+    /// Layout the translated shaders use: one dynamic uniform buffer.
+    guest_set_layout: vk::DescriptorSetLayout,
+    guest_layout: vk::PipelineLayout,
+    guest_pool: vk::DescriptorPool,
+    constants: Buffer,
+    constants_set: vk::DescriptorSet,
+    pipelines: HashMap<u64, vk::Pipeline>,
+    batch_info: Vec<BatchInfo>,
 
     frames_presented: u64,
 }
@@ -156,21 +227,47 @@ impl Renderer {
 
         let present_pipeline =
             create_present_pipeline(device, pipeline_layout, present_pass, pipeline_cache)?;
+
+        // Translated shaders read their user data and constants from one
+        // dynamic uniform buffer, bound at set 0.
+        let guest_binding = [vk::DescriptorSetLayoutBinding::default()
+            .binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)];
+        let guest_set_layout = unsafe {
+            device.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&guest_binding),
+                None,
+            )
+        }
+        .context("vkCreateDescriptorSetLayout failed for the guest shaders")?;
+        let guest_layouts = [guest_set_layout];
+        let guest_layout = unsafe {
+            device.create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default().set_layouts(&guest_layouts),
+                None,
+            )
+        }
+        .context("vkCreatePipelineLayout failed for the guest shaders")?;
+
         let guest_pipeline =
-            match create_guest_pipeline(device, pipeline_layout, scene_pass, pipeline_cache) {
-            Ok(pipeline) => pipeline,
-            Err(error) => {
-                unsafe {
-                    device.destroy_pipeline(present_pipeline, None);
-                    device.destroy_pipeline_layout(pipeline_layout, None);
-                    device.destroy_descriptor_set_layout(descriptor_layout, None);
-                    device.destroy_render_pass(scene_pass, None);
-                    device.destroy_render_pass(present_pass, None);
-                    device.destroy_pipeline_cache(pipeline_cache, None);
+            match create_guest_pipeline(device, guest_layout, scene_pass, pipeline_cache) {
+                Ok(pipeline) => pipeline,
+                Err(error) => {
+                    unsafe {
+                        device.destroy_pipeline(present_pipeline, None);
+                        device.destroy_pipeline_layout(guest_layout, None);
+                        device.destroy_descriptor_set_layout(guest_set_layout, None);
+                        device.destroy_pipeline_layout(pipeline_layout, None);
+                        device.destroy_descriptor_set_layout(descriptor_layout, None);
+                        device.destroy_render_pass(scene_pass, None);
+                        device.destroy_render_pass(present_pass, None);
+                        device.destroy_pipeline_cache(pipeline_cache, None);
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
-        };
+            };
 
         let sampler = create_sampler(device, linear_filter)?;
 
@@ -205,6 +302,35 @@ impl Renderer {
             }
         };
 
+        // One dynamic uniform buffer holds every draw's constants.
+        let guest_pool_sizes = [vk::DescriptorPoolSize::default()
+            .ty(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+            .descriptor_count(1)];
+        let guest_pool = unsafe {
+            device.create_descriptor_pool(
+                &vk::DescriptorPoolCreateInfo::default()
+                    .max_sets(1)
+                    .pool_sizes(&guest_pool_sizes),
+                None,
+            )
+        }
+        .context("vkCreateDescriptorPool failed for the guest shaders")?;
+        let guest_set_layouts = [guest_set_layout];
+        let constants_set = unsafe {
+            device.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(guest_pool)
+                    .set_layouts(&guest_set_layouts),
+            )
+        }
+        .context("vkAllocateDescriptorSets failed for the guest shaders")?[0];
+        let constants = Buffer::new(
+            ctx,
+            (CONSTANT_DWORDS * MAX_BATCHES * 4) as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            vk::MemoryPropertyFlags::HOST_VISIBLE,
+        )?;
+
         let scene = Image::new(
             ctx,
             render_size.0,
@@ -232,9 +358,15 @@ impl Renderer {
             c"frame",
         )?;
 
-        let scene_framebuffer = create_framebuffer(device, scene_pass, scene.view(), scene.width, scene.height)?;
-        let output_framebuffer =
-            create_framebuffer(device, present_pass, output.view(), output.width, output.height)?;
+        let scene_framebuffer =
+            create_framebuffer(device, scene_pass, scene.view(), scene.width, scene.height)?;
+        let output_framebuffer = create_framebuffer(
+            device,
+            present_pass,
+            output.view(),
+            output.width,
+            output.height,
+        )?;
 
         let scene_bytes = pixels(scene.width, scene.height) as u64;
         let output_bytes = pixels(output.width, output.height) as u64;
@@ -304,9 +436,17 @@ impl Renderer {
             readback,
             vertices,
             indices,
+            guest_set_layout,
+            guest_layout,
+            guest_pool,
+            constants,
+            constants_set,
+            pipelines: HashMap::new(),
+            batch_info: Vec::new(),
             frames_presented: 0,
         };
         renderer.write_descriptors()?;
+        renderer.write_guest_descriptors()?;
         Ok(renderer)
     }
 
@@ -363,7 +503,8 @@ impl Renderer {
             }
             // The texture is sampled with the output extent, so a frame whose
             // extent differs from the texture would be cropped.
-            if (self.frame_texture.width, self.frame_texture.height) != (frame.width, frame.height) {
+            if (self.frame_texture.width, self.frame_texture.height) != (frame.width, frame.height)
+            {
                 self.recreate_frame_texture(frame.width, frame.height)?;
             }
             self.upload_frame(frame)?;
@@ -393,6 +534,7 @@ impl Renderer {
     }
 
     fn record(&mut self, source: Source, draws: &[DrawBatch]) -> Result<()> {
+        let pipelines = self.pipelines_for(draws)?;
         let device = &self.ctx.device;
         let command_buffer = self.command_buffer;
         unsafe {
@@ -429,43 +571,49 @@ impl Renderer {
                 .framebuffer(self.scene_framebuffer)
                 .render_area(scissor)
                 .clear_values(&clear);
-            device.cmd_begin_render_pass(
-                command_buffer,
-                &scene_begin,
-                vk::SubpassContents::INLINE,
-            );
+            device.cmd_begin_render_pass(command_buffer, &scene_begin, vk::SubpassContents::INLINE);
             if !draws.is_empty() {
-                device.cmd_bind_pipeline(
-                    command_buffer,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.guest_pipeline,
-                );
                 device.cmd_set_viewport(command_buffer, 0, &[viewport]);
                 device.cmd_set_scissor(command_buffer, 0, &[scissor]);
-                device.cmd_bind_vertex_buffers(command_buffer, 0, &[self.vertices.handle()], &[0]);
-                device.cmd_bind_index_buffer(
-                    command_buffer,
-                    self.indices.handle(),
-                    0,
-                    vk::IndexType::UINT32,
-                );
-                let mut first_index = 0u32;
-                let mut first_vertex = 0i32;
-                for batch in draws {
+                for (index, batch) in draws.iter().take(self.batch_info.len()).enumerate() {
                     if batch.indices.is_empty() {
-                        first_vertex += batch.vertices.len() as i32;
                         continue;
                     }
+                    let info = self.batch_info[index];
+                    let pipeline = pipelines[index];
+                    device.cmd_bind_pipeline(
+                        command_buffer,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipeline,
+                    );
+                    device.cmd_bind_vertex_buffers(
+                        command_buffer,
+                        0,
+                        &[self.vertices.handle()],
+                        &[info.vertex_offset],
+                    );
+                    device.cmd_bind_index_buffer(
+                        command_buffer,
+                        self.indices.handle(),
+                        u64::from(info.first_index) * 4,
+                        vk::IndexType::UINT32,
+                    );
+                    device.cmd_bind_descriptor_sets(
+                        command_buffer,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.guest_layout,
+                        0,
+                        &[self.constants_set],
+                        &[info.constants_offset as u32],
+                    );
                     device.cmd_draw_indexed(
                         command_buffer,
                         batch.indices.len() as u32,
                         batch.instances.max(1),
-                        first_index,
-                        first_vertex,
+                        0,
+                        0,
                         0,
                     );
-                    first_index += batch.indices.len() as u32;
-                    first_vertex += batch.vertices.len() as i32;
                 }
             }
             device.cmd_end_render_pass(command_buffer);
@@ -653,39 +801,114 @@ impl Renderer {
         Ok(())
     }
 
-    fn upload_geometry(&mut self, draws: &[DrawBatch]) -> Result<()> {
-        let mut vertices = Vec::new();
-        let mut indices = Vec::new();
+    /// Resolves the pipeline of every batch before the command buffer borrows
+    /// the device.
+    fn pipelines_for(&mut self, draws: &[DrawBatch]) -> Result<Vec<vk::Pipeline>> {
+        let mut pipelines = Vec::with_capacity(draws.len());
         for batch in draws {
-            let base = vertices.len() as u32;
+            pipelines.push(self.pipeline_for(batch)?);
+        }
+        Ok(pipelines)
+    }
+
+    /// Returns the pipeline for a batch, translating and caching it the first
+    /// time its shader pair is seen.
+    fn pipeline_for(&mut self, batch: &DrawBatch) -> Result<vk::Pipeline> {
+        let Some(program) = &batch.program else {
+            return Ok(self.guest_pipeline);
+        };
+        let key = program.key ^ (u64::from(batch.attribute_count) << 48);
+        if let Some(pipeline) = self.pipelines.get(&key) {
+            return Ok(*pipeline);
+        }
+
+        let device = &self.ctx.device;
+        let vertex = shader_module_words(device, &program.vs, c"guest.vert")?;
+        let fragment = shader_module_words(device, &program.ps, c"guest.frag")?;
+        let bindings = [vk::VertexInputBindingDescription::default()
+            .binding(0)
+            .stride(batch.vertex_stride.max(16))
+            .input_rate(vk::VertexInputRate::VERTEX)];
+        let attributes: Vec<vk::VertexInputAttributeDescription> = (0..batch.attribute_count)
+            .map(|location| {
+                vk::VertexInputAttributeDescription::default()
+                    .location(location)
+                    .binding(0)
+                    .format(vk::Format::R32G32B32A32_SFLOAT)
+                    .offset(location * 16)
+            })
+            .collect();
+        let result = build_pipeline(
+            device,
+            self.pipeline_cache,
+            self.guest_layout,
+            self.scene_pass,
+            vertex,
+            fragment,
+            &[(&bindings, &attributes)],
+        );
+        unsafe {
+            device.destroy_shader_module(vertex, None);
+            device.destroy_shader_module(fragment, None);
+        }
+        let pipeline = result?;
+        self.pipelines.insert(key, pipeline);
+        Ok(pipeline)
+    }
+
+    fn upload_geometry(&mut self, draws: &[DrawBatch]) -> Result<()> {
+        let count = draws.len().min(MAX_BATCHES);
+        self.batch_info.clear();
+        let mut vertices: Vec<u8> = Vec::new();
+        let mut indices: Vec<u8> = Vec::new();
+        let mut constants: Vec<u8> = Vec::new();
+
+        for (index, batch) in draws.iter().take(count).enumerate() {
+            let vertex_offset = vertices.len() as u64;
             vertices.extend_from_slice(&batch.vertices);
-            indices.extend(batch.indices.iter().map(|index| *index + base));
-        }
-        if vertices.is_empty() || indices.is_empty() {
-            return Ok(());
+            let first_index = (indices.len() / 4) as u32;
+            for value in &batch.indices {
+                indices.extend_from_slice(&value.to_le_bytes());
+            }
+            let constants_offset = (index * CONSTANT_DWORDS * 4) as u64;
+            let mut words = vec![0u32; CONSTANT_DWORDS];
+            let used = batch.constants.len().min(CONSTANT_DWORDS);
+            words[..used].copy_from_slice(&batch.constants[..used]);
+            for word in words {
+                constants.extend_from_slice(&word.to_le_bytes());
+            }
+            self.batch_info.push(BatchInfo {
+                vertex_offset,
+                first_index,
+                constants_offset,
+            });
         }
 
-        let vertex_bytes = Vertex::as_bytes(&vertices);
-        if self.vertices.size() < vertex_bytes.len() as u64 {
-            self.vertices = Buffer::new(
-                &self.ctx,
-                vertex_bytes.len() as u64,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-                vk::MemoryPropertyFlags::HOST_VISIBLE,
-            )?;
+        if !vertices.is_empty() {
+            if self.vertices.size() < vertices.len() as u64 {
+                self.vertices = Buffer::new(
+                    &self.ctx,
+                    vertices.len() as u64,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE,
+                )?;
+            }
+            self.vertices.upload(&vertices)?;
         }
-        self.vertices.upload(vertex_bytes)?;
-
-        let index_bytes: Vec<u8> = indices.iter().flat_map(|index| index.to_le_bytes()).collect();
-        if self.indices.size() < index_bytes.len() as u64 {
-            self.indices = Buffer::new(
-                &self.ctx,
-                index_bytes.len() as u64,
-                vk::BufferUsageFlags::INDEX_BUFFER,
-                vk::MemoryPropertyFlags::HOST_VISIBLE,
-            )?;
+        if !indices.is_empty() {
+            if self.indices.size() < indices.len() as u64 {
+                self.indices = Buffer::new(
+                    &self.ctx,
+                    indices.len() as u64,
+                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE,
+                )?;
+            }
+            self.indices.upload(&indices)?;
         }
-        self.indices.upload(&index_bytes)?;
+        if !constants.is_empty() {
+            self.constants.upload(&constants)?;
+        }
         Ok(())
     }
 
@@ -773,6 +996,21 @@ impl Renderer {
         self.write_descriptors()
     }
 
+    fn write_guest_descriptors(&self) -> Result<()> {
+        let info = [vk::DescriptorBufferInfo::default()
+            .buffer(self.constants.handle())
+            .offset(0)
+            .range((CONSTANT_DWORDS * 4) as u64)];
+        let writes = [vk::WriteDescriptorSet::default()
+            .dst_set(self.constants_set)
+            .dst_binding(0)
+            .descriptor_count(1)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+            .buffer_info(&info)];
+        unsafe { self.ctx.device.update_descriptor_sets(&writes, &[]) };
+        Ok(())
+    }
+
     fn write_descriptors(&self) -> Result<()> {
         let uploaded = vk::DescriptorImageInfo::default()
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
@@ -818,6 +1056,12 @@ impl Drop for Renderer {
             device.destroy_framebuffer(self.output_framebuffer, None);
             device.destroy_sampler(self.sampler, None);
             device.destroy_descriptor_pool(self.descriptor_pool, None);
+            for pipeline in self.pipelines.values() {
+                device.destroy_pipeline(*pipeline, None);
+            }
+            device.destroy_descriptor_pool(self.guest_pool, None);
+            device.destroy_pipeline_layout(self.guest_layout, None);
+            device.destroy_descriptor_set_layout(self.guest_set_layout, None);
             device.destroy_pipeline(self.present_pipeline, None);
             device.destroy_pipeline(self.guest_pipeline, None);
             device.destroy_pipeline_layout(self.pipeline_layout, None);
@@ -842,7 +1086,10 @@ fn color_range() -> vk::ImageSubresourceRange {
         .layer_count(1)
 }
 
-fn create_render_pass(device: &ash::Device, final_layout: vk::ImageLayout) -> Result<vk::RenderPass> {
+fn create_render_pass(
+    device: &ash::Device,
+    final_layout: vk::ImageLayout,
+) -> Result<vk::RenderPass> {
     let attachment = vk::AttachmentDescription::default()
         .format(SURFACE_FORMAT)
         .samples(vk::SampleCountFlags::TYPE_1)
@@ -892,6 +1139,19 @@ fn create_framebuffer(
     unsafe { device.create_framebuffer(&info, None) }.context("vkCreateFramebuffer failed")
 }
 
+fn shader_module_words(
+    device: &ash::Device,
+    words: &[u32],
+    name: &CStr,
+) -> Result<vk::ShaderModule> {
+    if words.len() < 5 {
+        return Err(anyhow!("{name:?} is not a SPIR-V module"));
+    }
+    let info = vk::ShaderModuleCreateInfo::default().code(words);
+    unsafe { device.create_shader_module(&info, None) }
+        .with_context(|| format!("vkCreateShaderModule failed for {name:?}"))
+}
+
 fn shader_module(device: &ash::Device, bytes: &[u8], name: &CStr) -> Result<vk::ShaderModule> {
     if !bytes.len().is_multiple_of(4) || bytes.len() < 20 {
         return Err(anyhow!("{name:?} is not a SPIR-V module"));
@@ -937,8 +1197,16 @@ fn create_guest_pipeline(
     render_pass: vk::RenderPass,
     cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline> {
-    let vertex = shader_module(device, include_bytes!("../../../shaders/guest.vert.spv"), c"guest.vert")?;
-    let fragment = shader_module(device, include_bytes!("../../../shaders/guest.frag.spv"), c"guest.frag")?;
+    let vertex = shader_module(
+        device,
+        include_bytes!("../../../shaders/guest.vert.spv"),
+        c"guest.vert",
+    )?;
+    let fragment = shader_module(
+        device,
+        include_bytes!("../../../shaders/guest.frag.spv"),
+        c"guest.frag",
+    )?;
     let bindings = [vk::VertexInputBindingDescription::default()
         .binding(0)
         .stride(Vertex::STRIDE)
@@ -1020,8 +1288,7 @@ fn build_pipeline(
     let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
         .attachments(std::slice::from_ref(&blend_attachment));
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic = vk::PipelineDynamicStateCreateInfo::default()
-        .dynamic_states(&dynamic_states);
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
     let info = vk::GraphicsPipelineCreateInfo::default()
         .stages(&stages)
@@ -1037,7 +1304,7 @@ fn build_pipeline(
         .subpass(0);
 
     let pipelines = unsafe { device.create_graphics_pipelines(cache, &[info], None) }
-    .map_err(|(_, error)| anyhow!("vkCreateGraphicsPipelines failed: {error}"))?;
+        .map_err(|(_, error)| anyhow!("vkCreateGraphicsPipelines failed: {error}"))?;
     Ok(pipelines[0])
 }
 
@@ -1045,8 +1312,10 @@ fn create_pipeline_cache(device: &ash::Device, initial: &[u8]) -> Result<vk::Pip
     let info = vk::PipelineCacheCreateInfo::default().initial_data(initial);
     match unsafe { device.create_pipeline_cache(&info, None) } {
         Ok(cache) => Ok(cache),
-        Err(_) => unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
-            .context("vkCreatePipelineCache failed"),
+        Err(_) => {
+            unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
+                .context("vkCreatePipelineCache failed")
+        }
     }
 }
 

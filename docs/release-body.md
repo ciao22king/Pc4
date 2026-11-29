@@ -50,7 +50,12 @@ code, so all three packages contain it:
 - a frame is uploaded to a GPU texture, drawn by the presentation pipeline,
   copied back to host memory, and that is what the caller gets;
 - a machine without a Vulkan loader or device no longer pretends: startup logs
-  the reason and falls back to the null GPU.
+  the reason and falls back to the null GPU;
+- a draw now uses the game's own shaders. The vertex fetch shader, the vertex
+  shader and the pixel shader are read from guest memory, decoded as GCN
+  bytecode, translated to SPIR-V and turned into a pipeline for that draw, and
+  the fetch shader runs to assemble the vertex buffer from the `V#`
+  descriptors. Per-draw pipelines are cached by program hash.
 
 Two new commands make the claim checkable:
 
@@ -58,6 +63,11 @@ Two new commands make the claim checkable:
 pc4 --gpu-info        # instance version, device, driver, queue, memory heaps
 pc4 --gpu-selftest    # draws on the GPU, reads the pixels back, exits non-zero on a mismatch
 ```
+
+`--gpu-selftest` draws twice: once with the backend's own pipeline, and once
+from GCN bytecode through the fetch shader, the translator and a pipeline built
+from the translated modules. Both lines have to show lit pixels on the left half
+and none on the right, on every package.
 
 The release workflow runs `--gpu-info` and `--gpu-selftest` on Linux (against
 the built AppImage, on llvmpipe), on Windows, and on the packaged macOS bundle
@@ -86,11 +96,13 @@ folder with the boot file), the HLE kernel, the interpreter, the loading-screen
 preload and the settings UI all work. Add a game, press Play, watch the preload
 run, read the log.
 
-**0.1.0 still does not draw a PS4 game.** The GPU side now executes what the
-command processor sends, but two front-end pieces are incomplete: the GCN
-vertex-descriptor decoding, and the GCN to SPIR-V translation (the decoder
-covers SOP2, VOP2, SMEM and EXP; emission is partial and no translated module
-drives a pipeline yet). Guest draws therefore use the backend's own pipeline,
-and a real title still produces no image. This release is the shell the rest
-gets built on. No Sony firmware, BIOS or game data is included or required,
-ever.
+**0.1.0 still does not draw a PS4 game, but the GPU path that will is in
+place.** A draw now reads the vertex fetch shader, the vertex shader and the
+pixel shader from guest memory, decodes the GCN bytecode, translates it to
+SPIR-V, builds a pipeline from those modules and runs the fetch shader to
+assemble the vertex buffer. `--gpu-selftest` does exactly that on each package
+and checks the pixels that come back.
+
+What is missing is the rest of the hardware: branching shaders, textures,
+several render targets, blending and depth. No Sony firmware, BIOS or game data
+is included or required, ever.

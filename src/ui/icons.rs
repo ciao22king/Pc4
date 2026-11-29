@@ -373,7 +373,7 @@ pub fn button(
 ) -> Response {
     let text_color = if enabled {
         match kind {
-            BtnKind::Accent => Color32::WHITE,
+            BtnKind::Accent => Palette::ON_ACCENT,
             BtnKind::Danger => Palette::ERROR,
             _ => Palette::TEXT_PRIMARY,
         }
@@ -387,7 +387,7 @@ pub fn button(
     let icon_size = 14.0;
     let icon_w = if icon.is_some() { icon_size } else { 0.0 };
     let gap = if icon.is_some() && !label.is_empty() { 6.0 } else { 0.0 };
-    let pad = if label.is_empty() { 6.0 } else { 10.0 };
+    let pad = if label.is_empty() { 8.0 } else { 14.0 };
     let width = (pad * 2.0 + icon_w + gap + galley.size().x).max(Metrics::CONTROL);
     let height = Metrics::CONTROL;
 
@@ -404,7 +404,7 @@ pub fn button(
 
     let (mut fill, mut border) = match kind {
         BtnKind::Normal => (
-            mix(Palette::BG_WIDGET, Palette::BG_HOVER, hover),
+            mix(Palette::BG_CARD, Palette::BG_HOVER, hover),
             mix(Palette::BORDER, Palette::BORDER_BRIGHT, hover),
         ),
         BtnKind::Ghost => (
@@ -416,8 +416,8 @@ pub fn button(
             Color32::TRANSPARENT,
         ),
         BtnKind::Danger => (
-            mix(Palette::BG_WIDGET, Palette::ERROR.gamma_multiply(0.3), hover),
-            Palette::ERROR.gamma_multiply(0.45),
+            mix(Palette::BG_CARD, Palette::ERROR.gamma_multiply(0.14), hover),
+            mix(Palette::BORDER, Palette::ERROR.gamma_multiply(0.45), hover),
         ),
     };
     if pressed {
@@ -427,14 +427,14 @@ pub fn button(
         };
     }
     if !enabled {
-        fill = Palette::BG_PANEL;
+        fill = Palette::BG_WIDGET.gamma_multiply(0.55);
         border = Palette::BORDER_SUBTLE;
     }
 
     let painter = ui.painter();
-    painter.rect_filled(rect, Radii::SM, fill);
+    painter.rect_filled(rect, Radii::MD, fill);
     if border != Color32::TRANSPARENT {
-        painter.rect_stroke(rect, Radii::SM, Stroke::new(1.0_f32, border));
+        painter.rect_stroke(rect, Radii::MD, Stroke::new(1.0_f32, border));
     }
 
     let content_w = icon_w + gap + galley.size().x;
@@ -467,7 +467,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool, tooltip: &str) -> Resp
         .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
 
     let fill = if active {
-        Palette::BG_SELECTED
+        Palette::ACCENT_DIM
     } else {
         mix(Color32::TRANSPARENT, Palette::BG_HOVER, hover)
     };
@@ -479,10 +479,10 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool, tooltip: &str) -> Resp
 
     let painter = ui.painter();
     if fill != Color32::TRANSPARENT {
-        painter.rect_filled(rect, Radii::SM, fill);
+        painter.rect_filled(rect, Radii::MD, fill);
     }
     if active {
-        painter.rect_stroke(rect, Radii::SM, Stroke::new(1.0_f32, Palette::ACCENT_DIM));
+        painter.rect_stroke(rect, Radii::MD, Stroke::new(1.0_f32, Palette::ACCENT));
     }
     paint(painter, rect.shrink(6.0), icon, color, 1.4);
 

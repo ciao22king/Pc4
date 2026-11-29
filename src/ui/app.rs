@@ -200,7 +200,7 @@ impl Default for Pc4App {
             sort_mode:          SortMode::Title,
             sidebar_filter:     SidebarFilter::All,
             compat_filter:      None,
-            card_size:          150.0,
+            card_size:          168.0,
             recent_games:       Vec::new(),
             show_settings:      false,
             show_about:         false,

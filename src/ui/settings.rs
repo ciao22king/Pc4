@@ -193,15 +193,6 @@ fn tab_general(ui: &mut Ui, settings: &mut EmulatorSettings) {
             });
     });
 
-    row(ui, "Theme", Some("Pc4 dark is the only theme"), |ui| {
-        egui::ComboBox::from_id_salt("theme")
-            .selected_text("Pc4 dark")
-            .width(150.0)
-            .show_ui(ui, |ui| {
-                let _ = ui.selectable_label(true, "Pc4 dark");
-            });
-    });
-
     toggle_row(ui, "Start in fullscreen", None, &mut settings.start_fullscreen);
     toggle_row(
         ui,

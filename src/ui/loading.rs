@@ -4,10 +4,10 @@
 //! until the pass finishes, and saying so plainly is more honest than letting
 //! the library stay clickable behind a modal.
 
-use egui::{Context, Rect, Stroke};
+use egui::{Context, Rect, Rounding, Stroke};
 
 use super::app::Pc4App;
-use super::theme::{FontSize, Palette, Spacing};
+use super::theme::{FontSize, Palette, Radii, Spacing};
 use crate::preload::ProgressSnapshot;
 
 pub struct LoadingOverlay;
@@ -30,7 +30,7 @@ impl LoadingOverlay {
             .unwrap_or_else(|| "Game".to_string());
 
         let screen = ctx.screen_rect();
-        let width = 460.0_f32.min(screen.width() - 48.0);
+        let width = 470.0_f32.min(screen.width() - 48.0);
         let card = Rect::from_center_size(screen.center(), egui::vec2(width, CARD_HEIGHT));
 
         // One area for the backdrop, the card and the text: painting them from
@@ -41,15 +41,20 @@ impl LoadingOverlay {
             .show(ctx, |ui| {
                 ui.set_min_size(screen.size());
                 let painter = ui.painter();
-                painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(232));
-                painter.rect_filled(card, egui::Rounding::same(10.0), Palette::BG_PANEL);
-                painter.rect_stroke(
-                    card,
-                    egui::Rounding::same(10.0),
-                    Stroke::new(1.0_f32, Palette::BORDER_BRIGHT),
+                painter.rect_filled(
+                    screen,
+                    0.0,
+                    egui::Color32::from_rgba_unmultiplied(44, 34, 27, 220),
+                );
+                painter.rect_filled(card, Radii::LG, Palette::BG_PANEL);
+                painter.rect_stroke(card, Radii::LG, Stroke::new(1.0_f32, Palette::BORDER));
+                painter.rect_filled(
+                    Rect::from_min_size(card.min, egui::vec2(card.width(), 4.0)),
+                    Rounding { nw: 12.0, ne: 12.0, sw: 0.0, se: 0.0 },
+                    Palette::ACCENT,
                 );
 
-                let inner = card.shrink(Spacing::XL);
+                let inner = card.shrink2(egui::vec2(Spacing::XL, Spacing::XL + 4.0));
                 ui.allocate_new_ui(
                     egui::UiBuilder::new()
                         .max_rect(inner)
@@ -68,8 +73,16 @@ impl LoadingOverlay {
         progress: &crate::preload::Progress,
     ) {
         ui.label(
+            egui::RichText::new("Loading")
+                .size(FontSize::TINY)
+                .color(Palette::TEXT_MUTED)
+                .extra_letter_spacing(1.2),
+        );
+        ui.add_space(Spacing::XS);
+        ui.label(
             egui::RichText::new(title)
-                .size(FontSize::TITLE)
+                .size(FontSize::TITLE - 2.0)
+                .strong()
                 .color(Palette::TEXT_PRIMARY),
         );
         ui.add_space(Spacing::XS);
@@ -157,34 +170,27 @@ impl LoadingOverlay {
     }
 }
 
-/// Progress bar with the accent fill and the value written across it.
+/// Progress bar with the accent fill.
 fn draw_bar(ui: &mut egui::Ui, fraction: f32) {
-    let height = 6.0_f32;
+    let height = 8.0_f32;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
     let painter = ui.painter();
-    painter.rect_filled(rect, egui::Rounding::same(height / 2.0), Palette::BG_WIDGET);
+    painter.rect_filled(rect, Rounding::same(height / 2.0), Palette::BG_WIDGET);
 
     let filled = Rect::from_min_size(
         rect.min,
         egui::vec2(rect.width() * fraction.clamp(0.0, 1.0), height),
     );
     if filled.width() > 0.5 {
-        painter.rect_filled(
-            filled,
-            egui::Rounding::same(height / 2.0),
-            Palette::ACCENT,
-        );
+        painter.rect_filled(filled, Rounding::same(height / 2.0), Palette::ACCENT);
     }
-
 }
 
-
-
 /// Height reserved for the overlay card, so the layout can be tested.
-pub const CARD_HEIGHT: f32 = 248.0;
+pub const CARD_HEIGHT: f32 = 268.0;
 
 #[cfg(test)]
 mod tests {
@@ -192,7 +198,7 @@ mod tests {
 
     #[test]
     fn the_card_stays_inside_a_narrow_window() {
-        let width = 460.0_f32.min(320.0 - 48.0);
+        let width = 470.0_f32.min(320.0 - 48.0);
         assert!(width > 0.0 && width < 320.0);
     }
 

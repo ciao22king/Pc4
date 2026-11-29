@@ -1,11 +1,11 @@
 //! Properties dialog for a single library entry.
 
-use egui::{Align2, Context, FontId, Rect, Sense, Ui, Vec2, Window};
+use egui::{Align2, Color32, Context, FontId, Rect, Sense, Ui, Vec2, Window};
 
 use super::app::Pc4App;
-use super::icons::{self, Icon};
-use super::theme::{FontSize, Palette, Radii, Spacing};
 use super::game_library::GameEntry;
+use super::icons::{self, Icon};
+use super::theme::{self, FontSize, Palette, Radii, Spacing};
 
 pub struct PropertiesWindow;
 
@@ -20,24 +20,26 @@ impl PropertiesWindow {
         };
 
         let mut open = true;
+        let mut close_clicked = false;
         Window::new("Properties")
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([430.0, 336.0])
+            .title_bar(false)
+            .fixed_size([470.0, 372.0])
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
                 egui::Frame::none()
                     .fill(Palette::BG_PANEL)
                     .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
                     .rounding(Radii::LG)
-                    .inner_margin(egui::Margin::same(Spacing::LG)),
+                    .inner_margin(egui::Margin::same(Spacing::XL)),
             )
             .show(ctx, |ui| {
-                header(ui, &game);
+                header(ui, &game, &mut close_clicked);
 
-                ui.add_space(Spacing::MD);
-                super::theme::hairline(ui);
+                ui.add_space(Spacing::LG);
+                theme::hairline(ui);
                 ui.add_space(Spacing::SM);
 
                 row(ui, "Title ID", &game.title_id, true);
@@ -45,15 +47,13 @@ impl PropertiesWindow {
                 row(ui, "Version", &game.version, false);
                 row(ui, "Size", &game.size_str(), false);
                 row(ui, "Play time", &game.play_time_str(), false);
-                row(ui, "Compatibility", game.compat.label(), false);
 
                 ui.add_space(Spacing::SM);
-                super::theme::section_label(ui, "Path");
+                theme::section_label(ui, "Path");
                 ui.add_space(Spacing::XS);
 
                 egui::Frame::none()
-                    .fill(Palette::BG_DARKEST)
-                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER_SUBTLE))
+                    .fill(Palette::BG_WIDGET)
                     .rounding(Radii::SM)
                     .inner_margin(egui::Margin::same(Spacing::SM))
                     .show(ui, |ui| {
@@ -61,7 +61,7 @@ impl PropertiesWindow {
                             egui::Label::new(
                                 egui::RichText::new(&game.path)
                                     .monospace()
-                                    .size(FontSize::TINY + 0.5)
+                                    .size(FontSize::TINY)
                                     .color(Palette::TEXT_SECONDARY),
                             )
                             .truncate(),
@@ -71,7 +71,7 @@ impl PropertiesWindow {
                 ui.add_space(Spacing::LG);
 
                 ui.horizontal(|ui| {
-                    if icons::button(ui, Some(Icon::Play), "Launch", icons::BtnKind::Accent, true)
+                    if icons::button(ui, Some(Icon::Play), "Play", icons::BtnKind::Accent, true)
                         .clicked()
                     {
                         app.action_launch_game(&game.path);
@@ -91,29 +91,31 @@ impl PropertiesWindow {
                 });
             });
 
-        if !open {
+        if close_clicked || !open {
             app.properties_game_id = None;
         }
     }
 }
 
-fn header(ui: &mut Ui, game: &GameEntry) {
+fn header(ui: &mut Ui, game: &GameEntry, open: &mut bool) {
     ui.horizontal(|ui| {
-        let (thumb, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-        ui.painter().rect_filled(thumb, Radii::SM, Palette::BG_WIDGET);
+        let (thumb, _) = ui.allocate_exact_size(Vec2::new(56.0, 72.0), Sense::hover());
+        let (top, bottom) = theme::cover_gradient(&game.title);
+        theme::paint_gradient(ui.painter(), thumb, Radii::MD, top, bottom);
         icons::paint(
             ui.painter(),
-            Rect::from_center_size(thumb.center(), Vec2::splat(18.0)),
+            Rect::from_center_size(thumb.center(), Vec2::splat(22.0)),
             Icon::Disc,
-            Palette::TEXT_MUTED,
+            Color32::from_rgba_unmultiplied(42, 33, 27, 110),
             1.2,
         );
 
-        ui.add_space(Spacing::SM);
+        ui.add_space(Spacing::MD);
         ui.vertical(|ui| {
+            ui.add_space(Spacing::XS);
             ui.label(
                 egui::RichText::new(&game.title)
-                    .size(FontSize::MEDIUM)
+                    .size(FontSize::LARGE)
                     .strong()
                     .color(Palette::TEXT_PRIMARY),
             );
@@ -122,37 +124,37 @@ fn header(ui: &mut Ui, game: &GameEntry) {
                     .size(FontSize::TINY)
                     .color(Palette::TEXT_MUTED),
             );
+            ui.add_space(Spacing::SM);
+
+            let color = game.compat.color();
+            let galley = ui.painter().layout_no_wrap(
+                game.compat.label().to_string(),
+                FontId::proportional(FontSize::TINY),
+                color,
+            );
+            let (pill, _) = ui.allocate_exact_size(
+                Vec2::new(galley.size().x + 18.0, 20.0),
+                Sense::hover(),
+            );
+            let painter = ui.painter();
+            painter.rect_filled(pill, Radii::PILL, color.gamma_multiply(0.10));
+            painter.galley(
+                egui::pos2(pill.left() + 9.0, pill.center().y - galley.size().y / 2.0),
+                galley,
+                color,
+            );
         });
 
-        ui.allocate_ui_with_layout(
-            Vec2::new(120.0, 34.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-            let color = game.compat.color();
-            egui::Frame::none()
-                .fill(color.gamma_multiply(0.14))
-                .stroke(egui::Stroke::new(1.0_f32, color.gamma_multiply(0.35)))
-                .rounding(Radii::PILL)
-                .inner_margin(egui::Margin {
-                    left: 8.0,
-                    right: 8.0,
-                    top: 2.0,
-                    bottom: 2.0,
-                })
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(game.compat.label())
-                            .size(FontSize::TINY)
-                            .color(color),
-                    );
-                });
-            },
-        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if icons::icon_button(ui, Icon::Close, false, "Close").clicked() {
+                *open = false;
+            }
+        });
     });
 }
 
 fn row(ui: &mut Ui, label: &str, value: &str, mono: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
     let painter = ui.painter();
 
     painter.text(
@@ -166,7 +168,7 @@ fn row(ui: &mut Ui, label: &str, value: &str, mono: bool) {
     let font = if mono {
         FontId::monospace(FontSize::SMALL)
     } else {
-        FontId::proportional(FontSize::SMALL + 0.5)
+        FontId::proportional(FontSize::BODY)
     };
     painter.text(
         egui::pos2(rect.right(), rect.center().y),

@@ -1,10 +1,10 @@
-//! Dockable system log panel for live emulator diagnostics.
+//! Dockable system log for live emulator diagnostics.
 
 use egui::{Align2, Context, FontId, ScrollArea, Sense, TopBottomPanel, Vec2};
 
 use super::app::Pc4App;
 use super::icons::{self, Icon};
-use super::theme::{FontSize, Palette, Spacing};
+use super::theme::{FontSize, Palette, Radii, Spacing};
 use crate::utils::log::{clear_logs, get_logs, LogLevel};
 
 pub struct LogPanel;
@@ -17,30 +17,27 @@ impl LogPanel {
 
         TopBottomPanel::bottom("log_panel")
             .resizable(true)
-            .min_height(110.0)
-            .default_height(170.0)
+            .min_height(120.0)
+            .default_height(190.0)
             .frame(
                 egui::Frame::none()
-                    .fill(Palette::BG_DARK)
-                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER_SUBTLE))
+                    .fill(Palette::BG_PANEL)
                     .inner_margin(egui::Margin {
-                        left: Spacing::MD,
-                        right: Spacing::MD,
-                        top: Spacing::SM,
-                        bottom: Spacing::SM,
+                        left: Spacing::LG,
+                        right: Spacing::LG,
+                        top: Spacing::MD,
+                        bottom: Spacing::MD,
                     }),
             )
             .show(ctx, |ui| {
                 let entries = get_logs();
 
                 ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
-                    icons::paint(ui.painter(), rect, Icon::Terminal, Palette::TEXT_SECONDARY, 1.3);
                     ui.label(
                         egui::RichText::new("System log")
-                            .size(FontSize::SMALL)
+                            .size(FontSize::BODY)
                             .strong()
-                            .color(Palette::TEXT_SECONDARY),
+                            .color(Palette::TEXT_PRIMARY),
                     );
                     ui.label(
                         egui::RichText::new(format!("{} entries", entries.len()))
@@ -58,24 +55,29 @@ impl LogPanel {
                     });
                 });
 
-                ui.add_space(Spacing::XS);
-                super::theme::hairline(ui);
-                ui.add_space(Spacing::XS);
+                ui.add_space(Spacing::SM);
 
-                ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
+                egui::Frame::none()
+                    .fill(Palette::BG_DARKEST)
+                    .rounding(Radii::MD)
+                    .inner_margin(egui::Margin::same(Spacing::SM))
                     .show(ui, |ui| {
-                        for entry in &entries {
-                            log_row(ui, entry);
-                        }
+                        ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                for entry in &entries {
+                                    log_row(ui, entry);
+                                }
+                            });
                     });
             });
+
     }
 }
 
 fn log_row(ui: &mut egui::Ui, entry: &crate::utils::log::LogEntry) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 17.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
     let painter = ui.painter();
 
     let color = match entry.level {
@@ -92,23 +94,23 @@ fn log_row(ui: &mut egui::Ui, entry: &crate::utils::log::LogEntry) {
         FontId::monospace(FontSize::TINY - 0.5),
         Palette::TEXT_MUTED,
     );
-    painter.circle_filled(egui::pos2(rect.left() + 60.0, rect.center().y), 3.0, color);
+    painter.circle_filled(egui::pos2(rect.left() + 62.0, rect.center().y), 3.0, color);
     painter.text(
-        egui::pos2(rect.left() + 70.0, rect.center().y),
+        egui::pos2(rect.left() + 72.0, rect.center().y),
         Align2::LEFT_CENTER,
         entry.level.label(),
         FontId::monospace(FontSize::TINY - 0.5),
         color,
     );
     painter.text(
-        egui::pos2(rect.left() + 106.0, rect.center().y),
+        egui::pos2(rect.left() + 110.0, rect.center().y),
         Align2::LEFT_CENTER,
         format!("[{}]", entry.target),
         FontId::monospace(FontSize::TINY - 0.5),
         Palette::TEXT_SECONDARY,
     );
     painter.text(
-        egui::pos2(rect.left() + 196.0, rect.center().y),
+        egui::pos2(rect.left() + 200.0, rect.center().y),
         Align2::LEFT_CENTER,
         &entry.message,
         FontId::monospace(FontSize::SMALL),

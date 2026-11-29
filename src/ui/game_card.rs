@@ -28,22 +28,22 @@ impl FpsOverlay {
         Area::new(egui::Id::new("fps_overlay"))
             .order(Order::Foreground)
             .pivot(Align2::RIGHT_BOTTOM)
-            .fixed_pos(app.central_rect.right_bottom() - egui::vec2(12.0, 12.0))
+            .fixed_pos(app.central_rect.right_bottom() - egui::vec2(16.0, 16.0))
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(11, 12, 14, 225))
-                    .stroke(egui::Stroke::new(1.0_f32, Palette::BORDER))
+                    .fill(Color32::from_rgba_unmultiplied(44, 34, 27, 236))
+                    .stroke(egui::Stroke::new(1.0_f32, Palette::RAIL_BORDER))
                     .rounding(Radii::MD)
-                    .inner_margin(egui::Margin::same(10.0))
+                    .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
-                        ui.set_min_width(116.0);
+                        ui.set_min_width(126.0);
 
                         let fps_color = if app.fps >= 55.0 {
-                            Palette::SUCCESS
+                            Color32::from_rgb(124, 196, 154)
                         } else if app.fps >= 30.0 {
-                            Palette::WARNING
+                            Color32::from_rgb(233, 180, 76)
                         } else {
-                            Palette::ERROR
+                            Color32::from_rgb(232, 139, 126)
                         };
 
                         ui.horizontal(|ui| {
@@ -65,27 +65,32 @@ impl FpsOverlay {
                             ui.label(
                                 egui::RichText::new("fps")
                                     .size(FontSize::TINY)
-                                    .color(Palette::TEXT_MUTED),
+                                    .color(Palette::RAIL_MUTED),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.1} ms",
-                                            app.frame_time_ms
-                                        ))
+                                        egui::RichText::new(if app.fps >= 0.5 {
+                                            format!("{:.1} ms", app.frame_time_ms)
+                                        } else {
+                                            "—".to_string()
+                                        })
                                         .size(FontSize::TINY)
-                                        .color(Palette::TEXT_SECONDARY),
+                                        .color(Palette::RAIL_MUTED),
                                     );
                                 },
                             );
                         });
 
                         if app.show_debug_info {
-                            ui.add_space(Spacing::XS);
-                            super::theme::hairline(ui);
-                            ui.add_space(Spacing::XS);
+                            ui.add_space(Spacing::SM);
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 1.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(rect, egui::Rounding::ZERO, Palette::RAIL_BORDER);
+                            ui.add_space(Spacing::SM);
 
                             stat_row(ui, "Shaders", &format!("{}", app.shaders_compiled));
                             stat_row(ui, "Threads", &format!("{}", app.settings.cpu_threads));
@@ -108,13 +113,13 @@ fn stat_row(ui: &mut egui::Ui, label: &str, value: &str) {
         ui.label(
             egui::RichText::new(label)
                 .size(FontSize::TINY)
-                .color(Palette::TEXT_MUTED),
+                .color(Palette::RAIL_MUTED),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(value)
                     .size(FontSize::TINY)
-                    .color(Palette::TEXT_PRIMARY),
+                    .color(Palette::RAIL_TEXT),
             );
         });
     });

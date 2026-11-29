@@ -64,6 +64,21 @@ the built AppImage, on llvmpipe), on Windows, and on the packaged macOS bundle
 with its own MoltenVK. `cargo test` also runs the GPU self-test whenever a
 driver is available.
 
+## A warmer, calmer interface
+
+The desktop chrome was rewritten on top of the same backend. These assets were
+built from that code as well, so all three packages show the new interface:
+
+- paper surfaces, an espresso navigation rail and a single terracotta accent;
+- the five top-level menus are now one overflow menu, next to Open game,
+  Add folder and the run controls;
+- cover cards with a generated warm cover, format chip, compatibility dot and a
+  play button, plus a list view with aligned columns;
+- an empty library explains what it accepts instead of showing a placeholder;
+- text colours are checked against their backgrounds in tests (WCAG AA, 4.5:1),
+  so the contrast cannot silently regress;
+- an idle window shows `—` for frame rate instead of a meaningless number.
+
 ## What this is
 
 The desktop library, the loaders (homebrew ELF, SELF, a decrypted PKG or a

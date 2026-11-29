@@ -61,6 +61,14 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if args.gpu_info {
+        return print_gpu_info();
+    }
+
+    if args.gpu_selftest {
+        return run_gpu_selftest();
+    }
+
     if let Some(package) = &args.extract {
         return extract_package(package, args.out_dir.clone(), args.pkg_key, args.pkg_iv);
     }
@@ -134,6 +142,61 @@ fn main() -> Result<()> {
     .map_err(|e| anyhow::anyhow!("Failed to launch GUI: {}", e))?;
 
     Ok(())
+}
+
+/// Prints the Vulkan device the emulator will render on, then exits.
+fn print_gpu_info() -> Result<()> {
+    match pc4_core::gpu::vulkan::probe() {
+        Ok(report) => {
+            println!("Pc4 Vulkan device");
+            println!("{report}");
+            Ok(())
+        }
+        Err(error) => {
+            eprintln!("Vulkan unavailable: {error:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Draws a frame on the GPU, reads it back and checks the pixels. This is the
+/// check the release workflow runs on the packaged artifacts.
+fn run_gpu_selftest() -> Result<()> {
+    let memory = std::sync::Arc::new(pc4_core::memory::MemorySystem::new(
+        256 * 1024 * 1024,
+    )?);
+    let size = (256, 144);
+    let mut backend = pc4_core::gpu::vulkan::VulkanBackend::new(
+        default_cache_dir().join("shaders"),
+        size,
+        size,
+        false,
+        Some(memory),
+    )?;
+
+    let report = backend.selftest()?;
+    println!("Pc4 Vulkan self-test");
+    println!("  device      {}", report.device);
+    println!("  api         {}", report.api_version);
+    println!(
+        "  upload      top {} bottom {}",
+        hex_pixel(report.upload_pixels[0]),
+        hex_pixel(report.upload_pixels[1])
+    );
+    println!(
+        "  guest draw  {} px left, {} px right",
+        report.draw_coverage.0, report.draw_coverage.1
+    );
+    println!("  frames      {}", report.frames);
+    println!("  result      passed");
+    Ok(())
+}
+
+fn hex_pixel(pixel: [u8; 4]) -> String {
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        pixel[0], pixel[1], pixel[2], pixel[3]
+    )
 }
 
 /// Unpacks a package into a directory and prints what came out.

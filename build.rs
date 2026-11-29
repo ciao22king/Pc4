@@ -11,9 +11,9 @@ fn main() {
         .file("cpp/crypto/aes_cbc.cpp")
         .compile("pc4_backend");
 
-    // The C++ backend does not call the Vulkan API yet, so the loader is not
-    // linked. Add `cargo:rustc-link-lib=vulkan` back together with the first
-    // real backend call, and only when the loader is actually required.
+    // The Vulkan loader is opened at run time (ash with libloading), so no
+    // link flag and no Vulkan SDK are needed to build. The SPIR-V modules the
+    // pipelines embed live in shaders/ and are compiled ahead of time.
     
     #[cfg(windows)]
     {
@@ -32,4 +32,5 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=shaders/");
 }

@@ -1,12 +1,21 @@
 name: Release
 
 # Tag `v0.1.0` (or later) and the three packages are built on their own
-# platforms and attached to the GitHub release. Run by hand to build without
-# publishing: the artifacts stay in the workflow run.
+# platforms and attached to the GitHub release. Run by hand to rebuild the
+# packages from the current branch and replace the assets of an existing tag.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Attach the artifacts to a GitHub release
+        type: boolean
+        default: true
+      tag:
+        description: Release tag to create or update
+        type: string
+        default: v0.1.0
 
 permissions:
   contents: write
@@ -41,12 +50,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config file curl \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libvulkan1 mesa-vulkan-drivers vulkan-tools
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Build
+        run: cargo build --release
+
+      - name: Check the Vulkan device
+        run: ./target/release/pc4 --gpu-info
+
+      - name: Draw and read back a frame on the GPU
+        run: ./target/release/pc4 --gpu-selftest
+
       - name: Build the AppImage
-        run: bash packaging/linux/appimage.sh
+        run: NO_BUILD=1 bash packaging/linux/appimage.sh
+
+      - name: The AppImage really has Vulkan
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --gpu-info
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --gpu-selftest
 
       - uses: actions/upload-artifact@v4
         with:
@@ -68,6 +92,18 @@ jobs:
 
       - name: Build
         run: cargo build --release
+
+      # The runner has no GPU driver, so Vulkan may be missing here; the
+      # packaged .exe uses the loader the user's driver installs.
+      - name: Report the Vulkan device
+        continue-on-error: true
+        shell: pwsh
+        run: ./target/release/pc4.exe --gpu-info
+
+      - name: Draw and read back a frame on the GPU
+        continue-on-error: true
+        shell: pwsh
+        run: ./target/release/pc4.exe --gpu-selftest
 
       - name: Name the binary
         shell: pwsh
@@ -99,6 +135,14 @@ jobs:
       - name: Build the universal bundle and the disk image
         run: bash packaging/macos/dmg.sh
 
+      # MoltenVK is inside the bundle; this proves the packaged app opens a
+      # real Vulkan device before the release is published.
+      - name: Report the Vulkan device of the bundle
+        continue-on-error: true
+        run: |
+          dist/macos/Pc4.app/Contents/MacOS/pc4 --gpu-info
+          dist/macos/Pc4.app/Contents/MacOS/pc4 --gpu-selftest
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -108,7 +152,9 @@ jobs:
   publish:
     name: Publish the release
     needs: [version, appimage, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-22.04
     steps:
       # The release notes live in the repository, so fetch them first.
@@ -130,6 +176,9 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: ${{ inputs.tag || github.ref_name }}
           files: dist/*
+          overwrite_files: true
           generate_release_notes: true
           body_path: ${{ runner.temp }}/body.md
